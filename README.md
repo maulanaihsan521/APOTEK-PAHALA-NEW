@@ -26,6 +26,10 @@ Untuk menjalankan jendela analisis saja dengan file pilihan, gunakan contoh beri
 
 Skrip pintasan `.cmd` membutuhkan runtime portabel di `work\app\runtime`. Gunakan perintah Python di atas untuk salinan baru dari GitHub.
 
+## Impor data dan arsip DBF
+
+Admin juga dapat membuka **Ringkasan → Impor data** untuk mengunggah CSV, XLS, atau XLSX dengan pratinjau pemetaan kolom sebelum disimpan. Batas unggah 15 MB dan 50.000 baris. Tombol **Ringkasan → Detail DBF** merangkum faktur pembelian dan stok opname dari folder arsip DBF per kode barang. Hasil analisis dan pratinjau tidak mengubah database sampai admin memilih menyimpan.
+
 ## Pengujian
 
 Jalankan kedua kelompok tes secara terpisah karena masing-masing memakai paket Python bernama `app`.
