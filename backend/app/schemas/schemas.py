@@ -217,3 +217,12 @@ class ProcurementEditItem(BaseModel):
 class ProcurementCreate(BaseModel):
     period_weeks: int = Field(default=4, ge=1, le=12)
     notes: str | None = None
+
+
+class ProcurementSimulation(BaseModel):
+    """Asumsi sementara; nilai kosong memakai pengaturan pengadaan aktif."""
+
+    period_weeks: int | None = Field(default=None, ge=1, le=12)
+    lead_time_days: int | None = Field(default=None, ge=0, le=365)
+    safety_stock_days: int | None = Field(default=None, ge=0, le=365)
+    rounding_unit: int | None = Field(default=None, ge=1, le=1000)

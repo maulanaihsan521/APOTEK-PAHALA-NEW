@@ -25,7 +25,7 @@ def add(parent,tag,**attrs):
 doc=xml.Element('Wix',xmlns='http://schemas.microsoft.com/wix/2006/wi')
 name='Apotek Pahala Desktop'
 family='3B331C70-756D-4433-AC58-3A82EFB83B2E'
-prod=add(doc,'Product',Id='*',Name=name,Language='1033',Version='1.4.0',Manufacturer='Tim Capstone Apotek Pahala',UpgradeCode=family)
+prod=add(doc,'Product',Id='*',Name=name,Language='1033',Version='1.5.0',Manufacturer='Tim Capstone Apotek Pahala',UpgradeCode=family)
 add(prod,'Package',InstallerVersion='500',Compressed='yes',InstallScope='perUser',InstallPrivileges='limited',Platform='x64')
 add(prod,'MajorUpgrade',AllowSameVersionUpgrades='yes',DowngradeErrorMessage='Versi lebih baru sudah terpasang.')
 add(prod,'MediaTemplate',EmbedCab='yes',CompressionLevel='low')
@@ -64,5 +64,5 @@ for loc in (menu,desktop):
     add(cmp,'Shortcut',Id=key+'Link',Name=name,Target=r'[INSTALLDIR]ApotekPahala.exe',WorkingDirectory='INSTALLDIR',Icon='apotek.ico')
 xml.ElementTree(doc).write('install.wxs',encoding='utf-8',xml_declaration=True)
 subprocess.run([r'wix\candle.exe','-nologo','-arch','x64','install.wxs'],check=True)
-subprocess.run([r'wix\light.exe','-nologo','-sval','-spdb','-out',str(release/'ApotekPahala-1.4.0-x64.msi'),'install.wixobj'],check=True)
+subprocess.run([r'wix\light.exe','-nologo','-sval','-spdb','-out',str(release/'ApotekPahala-1.5.0-x64.msi'),'install.wixobj'],check=True)
 

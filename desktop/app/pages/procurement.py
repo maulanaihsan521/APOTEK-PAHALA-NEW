@@ -3,14 +3,16 @@ from __future__ import annotations
 
 from typing import Any
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
+    QCheckBox,
     QComboBox,
     QDialog,
     QFrame,
     QHBoxLayout,
     QHeaderView,
     QLabel,
+    QSpinBox,
     QTextEdit,
     QVBoxLayout,
     QWidget,
@@ -24,6 +26,7 @@ from app.components.widgets import (
     Divider,
     ElidedLabel,
     EmptyState,
+    Field,
     IconBox,
     IconButton,
     InlineBanner,
@@ -32,7 +35,9 @@ from app.components.widgets import (
     StatTile,
     Table,
     ThemedButton,
+    fit_dialog_to_screen,
 )
+from app.core.async_worker import AsyncRunner
 from app.core.theme import theme
 from app.core.utils import format_date, format_datetime, number, rupiah, urgency_label, past_period
 from app.pages.common import PageNotice, clear_layout, download_export
@@ -60,6 +65,440 @@ def draft_warning(data: dict) -> str:
     if missing:
         messages.append(f"{missing} obat tidak tercakup karena prakiraan tidak lengkap.")
     return " ".join(messages)
+
+
+def signed_number(value: Any) -> str:
+    try:
+        numeric = float(value or 0)
+    except (TypeError, ValueError):
+        return str(value)
+    if abs(numeric) < 1e-9:
+        return "0"
+    return ("+" if numeric > 0 else "−") + number(abs(numeric))
+
+
+def signed_rupiah(value: Any) -> str:
+    try:
+        numeric = float(value or 0)
+    except (TypeError, ValueError):
+        return str(value)
+    if abs(numeric) < 0.005:
+        return "Rp 0"
+    return ("+" if numeric > 0 else "−") + rupiah(abs(numeric))
+
+
+def signed_percent(value: Any) -> str:
+    if value is None:
+        return "—"
+    try:
+        numeric = float(value)
+    except (TypeError, ValueError):
+        return "—"
+    if abs(numeric) < 0.05:
+        return "0%"
+    return f"{'+' if numeric > 0 else '−'}{number(abs(numeric), 1)}%"
+
+
+def simulation_message(data: dict) -> str:
+    """Ringkasan kalimat dampak simulasi terhadap pengaturan aktif."""
+    scenario = data.get("scenario", {}) or {}
+    delta = data.get("delta", {}) or {}
+    base = data.get("baseline", {}) or {}
+    sim = data.get("simulated", {}) or {}
+    if not data.get("changed"):
+        return (
+            "Asumsi simulasi sama dengan pengaturan aktif. Ubah waktu tunggu, stok pengaman, "
+            "atau pembulatan untuk melihat dampak pada jumlah beli dan biaya."
+        )
+    label = (
+        f"Simulasi (waktu tunggu {scenario.get('lead_time_days', 0)} hari, "
+        f"stok pengaman {scenario.get('safety_stock_days', 0)} hari, "
+        f"pembulatan {scenario.get('rounding_unit', 1)} unit): "
+    )
+    changed_items = int(delta.get("changed_items", 0) or 0)
+    if changed_items == 0:
+        return (
+            label
+            + f"jumlah usulan tidak berubah, estimasi biaya tetap {rupiah(sim.get('total_estimated_cost', 0))}."
+        )
+    base_units = float(base.get("total_units", 0) or 0)
+    delta_units = int(delta.get("total_units", 0) or 0)
+    unit_pct = (delta_units / base_units * 100) if base_units else None
+    total_items = int(sim.get("total_items", 0) or 0)
+    return (
+        label
+        + f"total usulan {signed_number(delta_units)} unit ({signed_percent(unit_pct)}) "
+        + f"dan estimasi biaya {signed_rupiah(delta.get('total_estimated_cost', 0))} "
+        + f"({signed_percent(delta.get('cost_percent'))}) dibanding pengaturan aktif. "
+        + f"{changed_items} dari {total_items} item berubah "
+        + f"({int(delta.get('increased_items', 0) or 0)} naik, "
+        + f"{int(delta.get('decreased_items', 0) or 0)} turun)."
+    )
+
+
+class ProcurementSimulationDialog(QDialog):
+    """Simulasi asumsi pengadaan tanpa menyimpan pengaturan maupun draf."""
+
+    def __init__(self, api, period_weeks: int | None = None, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.api = api
+        self.period_weeks = period_weeks
+        self._runner = AsyncRunner(self)
+        self._serial = 0
+        self._data: dict | None = None
+        self._active: dict | None = None
+        self._ready = False
+        self._filling = False
+        self._started = False
+
+        self._debounce = QTimer(self)
+        self._debounce.setSingleShot(True)
+        self._debounce.setInterval(300)
+        self._debounce.timeout.connect(self._run)
+
+        self.setWindowTitle("Simulasi Pengadaan")
+        self.setModal(True)
+        self.resize(900, 720)
+        self.setMinimumWidth(720)
+        self.setStyleSheet(
+            f"QDialog {{ background: {theme.tokens['surface']}; }}"
+            f"QLabel#DialogTitle {{ font-size: 17px; font-weight: 800; color: {theme.tokens['text']}; }}"
+        )
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(22, 18, 22, 16)
+        layout.setSpacing(9)
+
+        head = QHBoxLayout()
+        head.setSpacing(11)
+        head.addWidget(IconBox("flask-conical", "primary", "primary_soft", 38, 18))
+        head_text = QVBoxLayout()
+        head_text.setSpacing(2)
+        title = QLabel("Simulasi Pengadaan")
+        title.setObjectName("DialogTitle")
+        head_text.addWidget(title)
+        subtitle = QLabel(
+            "Ubah asumsi sementara untuk melihat dampak jumlah beli dan biaya tanpa mengubah pengaturan atau draf."
+        )
+        subtitle.setObjectName("Muted")
+        subtitle.setWordWrap(True)
+        head_text.addWidget(subtitle)
+        head.addLayout(head_text, 1)
+        layout.addLayout(head)
+        layout.addWidget(Divider(self))
+
+        self.lead = QSpinBox()
+        self.lead.setRange(0, 365)
+        self.lead.setSuffix(" hari")
+        self.lead.setValue(7)
+        self.safety = QSpinBox()
+        self.safety.setRange(0, 365)
+        self.safety.setSuffix(" hari")
+        self.safety.setValue(14)
+        self.rounding = QSpinBox()
+        self.rounding.setRange(1, 1000)
+        self.rounding.setSuffix(" unit")
+        self.rounding.setValue(1)
+        for spin in (self.lead, self.safety, self.rounding):
+            spin.setMinimumHeight(36)
+            spin.valueChanged.connect(self._assumption_changed)
+        inputs = QHBoxLayout()
+        inputs.setSpacing(10)
+        inputs.addWidget(Field("Waktu tunggu (lead time)", self.lead), 1)
+        inputs.addWidget(Field("Stok pengaman", self.safety), 1)
+        inputs.addWidget(Field("Pembulatan pembelian", self.rounding), 1)
+        layout.addLayout(inputs)
+
+        active_row = QHBoxLayout()
+        active_row.setContentsMargins(0, 0, 0, 0)
+        active_row.setSpacing(8)
+        self.active_label = ElidedLabel("Memuat asumsi aktif...")
+        self.active_label.setObjectName("MutedSmall")
+        active_row.addWidget(self.active_label, 1)
+        self.reset_button = ThemedButton("Kembalikan ke asumsi aktif", "ghost", "rotate-ccw", compact=True)
+        self.reset_button.clicked.connect(self._reset)
+        self.reset_button.setEnabled(False)
+        active_row.addWidget(self.reset_button)
+        layout.addLayout(active_row)
+
+        tiles = QHBoxLayout()
+        tiles.setSpacing(10)
+        self.tile_units = StatTile("Total usulan", "boxes", "primary")
+        self.tile_cost = StatTile("Estimasi biaya", "wallet", "warning")
+        self.tile_changed = StatTile("Item berubah", "sliders-horizontal", "info")
+        for tile in (self.tile_units, self.tile_cost, self.tile_changed):
+            tile.setMinimumHeight(106)
+            tiles.addWidget(tile, 1)
+        layout.addLayout(tiles)
+
+        self.summary_banner = InlineBanner("Menyiapkan simulasi...", "info")
+        layout.addWidget(self.summary_banner)
+
+        table_head = QHBoxLayout()
+        table_head.setContentsMargins(0, 0, 0, 0)
+        table_head.setSpacing(8)
+        self.table_title = QLabel("Dampak per item")
+        self.table_title.setStyleSheet("font-size: 13px; font-weight: 800;")
+        table_head.addWidget(self.table_title)
+        table_head.addStretch(1)
+        self.filter_changed = QCheckBox("Hanya item yang berubah")
+        self.filter_changed.toggled.connect(self._render_items)
+        table_head.addWidget(self.filter_changed)
+        layout.addLayout(table_head)
+
+        self.table = Table([
+            "Nama Obat",
+            "Stok",
+            "Aman",
+            "Usulan Aktif",
+            "Usulan Simulasi",
+            "Selisih",
+            "Biaya Simulasi",
+            "Δ Biaya",
+        ])
+        self.table.setMinimumHeight(170)
+        header = self.table.horizontalHeader()
+        header.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        for column, width in ((1, 54), (2, 60), (3, 90), (4, 108), (5, 74), (6, 114), (7, 122)):
+            self.table.setColumnWidth(column, width)
+        header_item = self.table.horizontalHeaderItem(0)
+        if header_item:
+            header_item.setTextAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        for column in range(1, self.table.columnCount()):
+            item = self.table.horizontalHeaderItem(column)
+            if item:
+                item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        self.table.verticalHeader().setDefaultSectionSize(46)
+        layout.addWidget(self.table, 1)
+
+        footer = QHBoxLayout()
+        footer.setSpacing(8)
+        note = QLabel("Mode simulasi: tidak ada perubahan yang disimpan ke pengaturan, draf, atau riwayat.")
+        note.setObjectName("MutedSmall")
+        note.setWordWrap(True)
+        footer.addWidget(note, 1)
+        close_button = ThemedButton("Tutup", "outline")
+        close_button.clicked.connect(self.accept)
+        footer.addWidget(close_button)
+        layout.addLayout(footer)
+
+    # ------------------------------------------------------------------
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        fit_dialog_to_screen(self)
+        if not self._started:
+            self._started = True
+            self._run()
+
+    def _fill(self, values: dict) -> None:
+        self._filling = True
+        try:
+            self.lead.setValue(int(values.get("lead_time_days", 7)))
+            self.safety.setValue(int(values.get("safety_stock_days", 14)))
+            self.rounding.setValue(int(values.get("rounding_unit", 1)))
+        finally:
+            self._filling = False
+
+    def _assumption_changed(self, _value: int) -> None:
+        if self._filling:
+            return
+        self._update_reset_state()
+        if self._started and self._ready:
+            self._debounce.start()
+
+    def _update_reset_state(self) -> None:
+        active = self._active or {}
+        pairs = (
+            (self.lead, "lead_time_days"),
+            (self.safety, "safety_stock_days"),
+            (self.rounding, "rounding_unit"),
+        )
+        differs = bool(active) and any(int(spin.value()) != int(active[key]) for spin, key in pairs)
+        self.reset_button.setEnabled(differs)
+
+    def _reset(self) -> None:
+        if not self._active:
+            return
+        self._fill(self._active)
+        self._update_reset_state()
+        if self._started and self._ready:
+            self._run()
+
+    def _payload(self) -> dict[str, Any]:
+        payload: dict[str, Any] = {"period_weeks": self.period_weeks}
+        if self._ready:
+            payload.update({
+                "lead_time_days": int(self.lead.value()),
+                "safety_stock_days": int(self.safety.value()),
+                "rounding_unit": int(self.rounding.value()),
+            })
+        return payload
+
+    def _run(self) -> None:
+        if self._debounce.isActive():
+            self._debounce.stop()
+        self._serial += 1
+        serial = self._serial
+        payload = self._payload()
+        self.summary_banner.set_message("Menghitung simulasi...", "info")
+        self._runner.submit(
+            lambda: self.api.post("/procurement/simulate", payload, timeout=120),
+            lambda data: self._apply(data, serial),
+            lambda message, status: self._failed(message, status, serial),
+        )
+
+    def _apply(self, data: dict, serial: int) -> None:
+        if serial != self._serial:
+            return
+        self._data = data
+        if not self._ready:
+            self._active = dict(data.get("active") or {})
+            self._fill(data.get("scenario") or self._active)
+            self._ready = True
+        self._render()
+
+    def _failed(self, message: str, _status: int, serial: int) -> None:
+        if serial != self._serial:
+            return
+        self.summary_banner.set_message(message or "Simulasi gagal dihitung.", "danger")
+
+    def _render(self) -> None:
+        data = self._data
+        if not data:
+            return
+        active = data.get("active", {}) or {}
+        period = int(data.get("period_weeks", self.period_weeks or 4))
+        start, end = data.get("forecast_start"), data.get("forecast_end")
+        window = f" · prakiraan {format_date(start)} – {format_date(end)}" if start and end else ""
+        active_text = (
+            f"Asumsi aktif: waktu tunggu {active.get('lead_time_days', 7)} hari · "
+            f"stok pengaman {active.get('safety_stock_days', 14)} hari · "
+            f"pembulatan {active.get('rounding_unit', 1)} unit · periode {period} pekan"
+        )
+        self.active_label.setText(active_text)
+        self.active_label.setToolTip(f"{active_text}{window}.")
+        self.table_title.setText(f"Dampak per item{window}")
+        self._update_reset_state()
+        base = data.get("baseline", {}) or {}
+        sim = data.get("simulated", {}) or {}
+        delta = data.get("delta", {}) or {}
+        base_units = float(base.get("total_units", 0) or 0)
+        delta_units = int(delta.get("total_units", 0) or 0)
+        unit_pct = (delta_units / base_units * 100) if base_units else None
+        self.tile_units.set_value(
+            f"{number(sim.get('total_units', 0))} unit",
+            f"Aktif {number(base.get('total_units', 0))} unit · {signed_percent(unit_pct)}",
+        )
+        self.tile_units.setToolTip(f"Selisih {signed_number(delta_units)} unit ({signed_percent(unit_pct)}).")
+        self.tile_cost.set_value(
+            rupiah(sim.get("total_estimated_cost", 0)),
+            f"Aktif {rupiah(base.get('total_estimated_cost', 0))} · {signed_percent(delta.get('cost_percent'))}",
+        )
+        self.tile_cost.setToolTip(
+            f"Selisih {signed_rupiah(delta.get('total_estimated_cost', 0))} "
+            f"({signed_percent(delta.get('cost_percent'))})."
+        )
+        changed = int(delta.get("changed_items", 0) or 0)
+        total = int(sim.get("total_items", 0) or 0)
+        if changed:
+            detail = (
+                f"{int(delta.get('increased_items', 0) or 0)} naik · "
+                f"{int(delta.get('decreased_items', 0) or 0)} turun"
+            )
+            self.filter_changed.setText(f"Hanya item berubah ({changed})")
+        else:
+            detail = "tidak ada perubahan jumlah"
+            self.filter_changed.setText("Hanya item yang berubah")
+        self.tile_changed.set_value(f"{changed} dari {total} item", detail)
+        self.summary_banner.set_message(simulation_message(data), "info")
+        self.filter_changed.setEnabled(changed > 0)
+        if changed == 0 and self.filter_changed.isChecked():
+            self.filter_changed.blockSignals(True)
+            self.filter_changed.setChecked(False)
+            self.filter_changed.blockSignals(False)
+        self._render_items()
+
+    def _render_items(self, *_args) -> None:
+        data = self._data
+        if not data:
+            return
+        items = list(data.get("items", []) or [])
+        changed_total = sum(1 for item in items if item.get("changed"))
+        if self.filter_changed.isChecked():
+            items = [item for item in items if item.get("changed")]
+        items.sort(key=lambda item: (
+            0 if item.get("changed") else 1,
+            -abs(float(item.get("delta_cost", 0) or 0)),
+            str(item.get("name", "")).lower(),
+        ))
+        self.table.clearSpans()
+        self.table.setRowCount(0)
+        self.table.setRowCount(len(items))
+        if not items:
+            self.table.setRowCount(1)
+            self.table.setSpan(0, 0, 1, self.table.columnCount())
+            message = (
+                "Tidak ada item yang berubah jumlahnya pada asumsi ini."
+                if changed_total == 0 or self.filter_changed.isChecked()
+                else "Tidak ada item."
+            )
+            self.table.add_item(0, 0, message, Qt.AlignmentFlag.AlignCenter, color=theme.tokens["muted"])
+            return
+        for row, item in enumerate(items):
+            base = item.get("baseline", {}) or {}
+            sim = item.get("simulated", {}) or {}
+            tooltip = (
+                f"Aman aktif {number(base.get('safety_stock'))} → simulasi {number(sim.get('safety_stock'))}; "
+                f"kebutuhan waktu tunggu {number(base.get('lead_time_need'))} → {number(sim.get('lead_time_need'))}; "
+                f"urgensi {urgency_label(base.get('urgency'))} → {urgency_label(sim.get('urgency'))}."
+            )
+            name_widget = QWidget()
+            name_widget.setToolTip(tooltip)
+            name_layout = QVBoxLayout(name_widget)
+            name_layout.setContentsMargins(4, 3, 4, 3)
+            name_layout.setSpacing(0)
+            name = ElidedLabel(item.get("name", "-"))
+            name.setObjectName("TablePrimary")
+            name.setToolTip(tooltip)
+            name_layout.addWidget(name)
+            meta = ElidedLabel(f"{item.get('code', '')} · {item.get('unit', '')}")
+            meta.setObjectName("TableMeta")
+            meta.setToolTip(tooltip)
+            name_layout.addWidget(meta)
+            self.table.setCellWidget(row, 0, name_widget)
+            self.table.add_item(row, 1, number(item.get("current_stock")), Qt.AlignmentFlag.AlignRight)
+            safety_changed = base.get("safety_stock") != sim.get("safety_stock")
+            safety_cell = self.table.add_item(
+                row, 2, number(sim.get("safety_stock")), Qt.AlignmentFlag.AlignRight,
+                color=theme.tokens["primary"] if safety_changed else None,
+            )
+            safety_cell.setToolTip(
+                f"Aman aktif {number(base.get('safety_stock'))} → simulasi {number(sim.get('safety_stock'))} {item.get('unit', '')}."
+            )
+            base_cell = self.table.add_item(
+                row, 3, number(base.get("recommended_qty")), Qt.AlignmentFlag.AlignRight,
+                color=theme.tokens["muted"],
+            )
+            base_cell.setToolTip("Usulan dengan pengaturan aktif.")
+            sim_cell = self.table.add_item(
+                row, 4, number(sim.get("recommended_qty")), Qt.AlignmentFlag.AlignRight,
+                color=theme.tokens["primary"], bold=True,
+            )
+            sim_cell.setToolTip(
+                f"Usulan simulasi; kebutuhan waktu tunggu {number(sim.get('lead_time_need'))} {item.get('unit', '')}."
+            )
+            delta_qty = int(item.get("delta_qty", 0) or 0)
+            self.table.add_item(
+                row, 5, signed_number(delta_qty), Qt.AlignmentFlag.AlignRight,
+                color=theme.tokens["primary"] if delta_qty else theme.tokens["muted"], bold=bool(delta_qty),
+            )
+            self.table.add_item(row, 6, rupiah(sim.get("subtotal", 0)), Qt.AlignmentFlag.AlignRight, bold=True)
+            delta_cost = float(item.get("delta_cost", 0) or 0)
+            cost_changed = abs(delta_cost) >= 0.005
+            self.table.add_item(
+                row, 7, signed_rupiah(delta_cost), Qt.AlignmentFlag.AlignRight,
+                color=theme.tokens["primary"] if cost_changed else theme.tokens["muted"], bold=cost_changed,
+            )
+        self.table.scrollToTop()
 
 
 class GenerateDialog(FormDialog):
@@ -220,6 +659,12 @@ class ProcurementPage(PageBase):
             ),
             1,
         )
+        self.simulate_button = ThemedButton("Simulasi Asumsi", "outline", "flask-conical")
+        self.simulate_button.setToolTip(
+            "Ubah sementara waktu tunggu, stok pengaman, dan pembulatan untuk melihat dampak tanpa menyimpan pengaturan."
+        )
+        self.simulate_button.clicked.connect(self._simulate)
+        head_row.addWidget(self.simulate_button)
         self.generate_button = ThemedButton("Buat Rekomendasi", "primary", "plus")
         self.generate_button.clicked.connect(self._generate)
         head_row.addWidget(self.generate_button)
@@ -606,6 +1051,11 @@ class ProcurementPage(PageBase):
             )
 
     # ------------------------------------------------------------------
+    def _simulate(self) -> None:
+        period = self._current.get("period_weeks") if self._current else None
+        dialog = ProcurementSimulationDialog(self.api, period, self)
+        dialog.exec()
+
     def _generate(self) -> None:
         dialog = GenerateDialog(self.api, self, on_saved=self._generated)
         if dialog.exec() == QDialog.DialogCode.Accepted:

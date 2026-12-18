@@ -8,10 +8,10 @@ from sqlalchemy.orm import Session
 from app.core.deps import get_current_user, require_admin
 from app.database.database import get_db
 from app.models.models import Medicine, ProcurementItem, ProcurementRecommendation, User
-from app.schemas.schemas import ProcurementCreate, ProcurementEditItem
+from app.schemas.schemas import ProcurementCreate, ProcurementEditItem, ProcurementSimulation
 from app.services.activity_service import log_activity, notify
 from app.services.export_service import csv_response, excel_response, pdf_response
-from app.services.procurement_service import create_recommendation, latest, serialize
+from app.services.procurement_service import create_recommendation, latest, serialize, simulate
 
 router = APIRouter(prefix="/procurement", tags=["Pengadaan"])
 
@@ -43,6 +43,18 @@ def generate(
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     return serialize(recommendation)
+
+
+@router.post("/simulate", summary="Simulasi asumsi pengadaan tanpa menyimpan")
+def simulate_procurement(
+    payload: ProcurementSimulation,
+    _: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    try:
+        return simulate(db, payload.period_weeks, payload.model_dump(exclude={"period_weeks"}))
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 @router.get("/{recommendation_id}", summary="Detail rekomendasi")
