@@ -1,0 +1,45 @@
+# Apotek Pahala Desktop 1.4.0
+
+Aplikasi Windows untuk mengelola stok apotek dan memprediksi permintaan obat. Antarmuka desktop memakai PySide6, layanan lokal memakai FastAPI dan SQLite, dan model prediksi otomatis memakai Extra Trees.
+
+## Menjalankan dari kode sumber
+
+Gunakan PowerShell pada Windows x64 dengan Python 3.14 dan Git. Jalankan perintah berikut dari folder repositori.
+
+```powershell
+py -3.14 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe bootstrap.py
+```
+
+Tutup aplikasi Apotek Pahala Desktop yang sudah berjalan sebelum membuka versi dari kode sumber. Keduanya memakai profil Windows yang sama di `%LOCALAPPDATA%\ApotekPahalaDesktop\Data`. Pada profil baru, buat kata sandi admin melalui layar pengaturan awal. Koneksi internet diperlukan untuk pembaruan cuaca BMKG.
+
+## Mencoba analisis otomatis
+
+Masuk sebagai admin, buka **Ringkasan → Analisis AI**, lalu pilih file atau folder. Aplikasi membaca penjualan, pembelian, stok dan katalog. Sertakan tabel DBF saat memilih indeks NTX. Prediksi empat pekan tersedia jika riwayat penjualan memenuhi syarat. Lihat [panduan analisis](Panduan_Analisis_AI.md) untuk format kolom, batas pembacaan dan cara menafsirkan periode hasil.
+
+Untuk menjalankan jendela analisis saja dengan file pilihan, gunakan contoh berikut dan sesuaikan lokasi sumber.
+
+```powershell
+.\.venv\Scripts\python.exe Buka_Analisis_AI.pyw "D:\Data\Penjualan.csv"
+```
+
+Skrip pintasan `.cmd` membutuhkan runtime portabel di `work\app\runtime`. Gunakan perintah Python di atas untuk salinan baru dari GitHub.
+
+## Pengujian
+
+Jalankan kedua kelompok tes secara terpisah karena masing-masing memakai paket Python bernama `app`.
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest -q desktop/tests
+.\.venv\Scripts\python.exe -m pytest -q backend/tests
+```
+
+## Isi proyek
+
+- `desktop/` memuat antarmuka, pembaca file dan analisis lokal.
+- `backend/` memuat API, pengelolaan data, cuaca, prediksi dan laporan.
+- `mobile-web/dist/` memuat hasil kompilasi antarmuka web yang tersedia di proyek ini.
+- `packaging/` memuat skrip pembuatan MSI untuk Windows x64. Skrip memerlukan Python embeddable di `work/embed`, WiX dengan Candle dan Light di `work/wix`, serta kompilator C# .NET Framework. Jalankan `packaging/runtime.py` sebelum `packaging/build.py`.
+
+Data apotek, arsip kasir, profil pengguna, berkas rahasia, hasil prediksi dan paket instalasi disimpan terpisah. Gunakan data yang diizinkan untuk pengujian dan periksa perubahan dengan `git status` sebelum mengirim commit.

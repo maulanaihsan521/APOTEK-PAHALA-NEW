@@ -1,0 +1,79 @@
+# ==== Rahasia dan data runtime ====
+.env
+*.db
+*.db-*
+storage/secret.key
+storage/uploads/
+storage/source_cache/
+backups/
+models/
+logs/
+*.log
+
+# ==== Python ====
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.venv/
+venv/
+env/
+
+# ==== Node / frontend ====
+node_modules/
+mobile-web/tsconfig.tsbuildinfo
+
+# ==== Build dan arsip ====
+build/
+*.spec.bak
+*.zip.tmp
+
+# ==== Graphify cache dan arsip lama ====
+graphify-out/cache/
+graphify-out/2026-*/
+
+# ==== OS / editor ====
+Thumbs.db
+desktop.ini
+.DS_Store
+.idea/
+.vscode/
+
+review_local/
+work/
+storage/
+rilis/*.msi
+review_start.py
+
+# Data apotek dan artefak lokal
+/datasets/
+/Hasil_*/
+/bukti/
+/rilis/
+/PETUNJUK_DAN_REVIEW.md
+.env.*
+!.env.example
+*.key
+*.pem
+*.pfx
+*.sqlite*
+*.dbf
+*.ntx
+*.DBF
+*.NTX
+*.accdb
+*.mdb
+*.[0-9][0-9][0-9]
+*.csv
+*.tsv
+*.xls
+*.xlsx
+*.xlsm
+*.zip
+*.7z
+*.rar
+*.joblib
+*.pkl
+*.msi
+*.exe
+*.ini
