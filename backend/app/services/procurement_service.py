@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import json
 import math
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import desc, func, select
@@ -22,13 +22,33 @@ from sqlalchemy.orm import Session
 from app.ml.service import forecast_for
 from app.models.models import (
     Inventory,
+    InventoryMovement,
     Medicine,
     ProcurementItem,
+    ProcurementReceipt,
+    ProcurementReceiptItem,
     ProcurementRecommendation,
     User,
+    utcnow,
 )
 from app.services.activity_service import log_activity, notify
 from app.services.settings_service import get_procurement_config
+
+STATUS_LABELS = {
+    "draft": "Draf",
+    "approved": "Disetujui",
+    "partially_received": "Diterima sebagian",
+    "received": "Diterima lengkap",
+    "cancelled": "Dibatalkan",
+}
+RECEIVABLE_STATUSES = ("approved", "partially_received")
+RECEIPT_CHANGE_TYPE = "penerimaan_pengadaan"
+
+
+def status_label(status: str | None) -> str:
+    """Label status rekomendasi pengadaan berbahasa Indonesia."""
+    value = status or "draft"
+    return STATUS_LABELS.get(value, value.replace("_", " ").title())
 
 
 def _urgency(current: int, min_stock: int, net: float, avg_week: float) -> str:
@@ -310,11 +330,170 @@ def create_recommendation(
     return recommendation
 
 
+def receipt_totals(recommendation: ProcurementRecommendation) -> dict[str, int | str]:
+    """Ringkasan kemajuan penerimaan barang sebuah rekomendasi."""
+    total_units = 0
+    total_received = 0
+    total_remaining = 0
+    completed_items = 0
+    for item in recommendation.items:
+        received = item.received_qty or 0
+        remaining = max(0, item.final_qty - received)
+        total_units += item.final_qty
+        total_received += received
+        total_remaining += remaining
+        if item.final_qty > 0 and remaining == 0:
+            completed_items += 1
+    if total_units > 0 and total_remaining == 0:
+        receipt_status = "complete"
+    elif total_received > 0:
+        receipt_status = "partial"
+    else:
+        receipt_status = "none"
+    return {
+        "total_units": total_units,
+        "total_received": total_received,
+        "total_remaining": total_remaining,
+        "completed_items": completed_items,
+        "receipt_status": receipt_status,
+    }
+
+
+def receive_goods(
+    db: Session,
+    recommendation: ProcurementRecommendation,
+    user: User,
+    lines: list[tuple[int, int]],
+    note: str | None = None,
+) -> ProcurementReceipt:
+    """Catat penerimaan barang (penuh/sebagian per item) dan perbarui stok.
+
+    Seluruh baris divalidasi lebih dulu; bila satu baris melebihi sisa atau
+    rekomendasi sudah diterima lengkap, tidak ada perubahan yang disimpan.
+    Setiap item yang diterima menambah stok fisik dan stok sistem, lalu
+    dicatat sebagai InventoryMovement dan rincian ProcurementReceiptItem.
+    """
+    if recommendation.status == "received":
+        raise ValueError("Rekomendasi ini sudah diterima lengkap; penerimaan ulang tidak diperbolehkan.")
+    if recommendation.status == "cancelled":
+        raise ValueError("Rekomendasi yang dibatalkan tidak dapat diterima barangnya.")
+    if recommendation.status not in RECEIVABLE_STATUSES:
+        raise ValueError("Penerimaan barang hanya dapat dicatat untuk rekomendasi yang sudah disetujui.")
+    if not lines:
+        raise ValueError("Pilih minimal satu item dengan jumlah diterima lebih dari 0.")
+    clean_note = (note or "").strip() or None
+    if clean_note and len(clean_note) > 300:
+        raise ValueError("Catatan penerimaan maksimal 300 karakter.")
+
+    items_by_id = {item.id: item for item in recommendation.items}
+    planned: list[tuple[ProcurementItem, int]] = []
+    for item_id, quantity in lines:
+        item = items_by_id.get(item_id)
+        if item is None:
+            raise ValueError(f"Item rekomendasi #{item_id} tidak ditemukan pada rekomendasi ini.")
+        if quantity <= 0:
+            raise ValueError("Jumlah diterima harus lebih dari 0.")
+        name = item.medicine.name if item.medicine else f"Item #{item.id}"
+        unit = item.medicine.unit if item.medicine else "unit"
+        received = item.received_qty or 0
+        remaining = item.final_qty - received
+        if item.final_qty <= 0:
+            raise ValueError(f"{name} tidak memiliki jumlah pembelian yang perlu diterima (0 {unit}).")
+        if remaining <= 0:
+            raise ValueError(f"{name} sudah diterima lengkap ({received} dari {item.final_qty} {unit}).")
+        if quantity > remaining:
+            raise ValueError(
+                f"Jumlah diterima untuk {name} melebihi sisa ({quantity} > {remaining} {unit})."
+            )
+        planned.append((item, quantity))
+
+    total = sum(quantity for _item, quantity in planned)
+    receipt_count = db.scalar(
+        select(func.count()).select_from(ProcurementReceipt)
+        .where(ProcurementReceipt.recommendation_id == recommendation.id)
+    ) or 0
+    code = f"{recommendation.code}-R{receipt_count + 1:02d}"
+    receipt = ProcurementReceipt(
+        code=code,
+        recommendation_id=recommendation.id,
+        received_by=user.id,
+        note=clean_note,
+        total_quantity=total,
+    )
+    db.add(receipt)
+    db.flush()
+
+    now = utcnow()
+    movement_note = f"Penerimaan {code} untuk {recommendation.code}"
+    if clean_note:
+        movement_note += f": {clean_note}"
+    movement_note = movement_note[:300]
+    for item, quantity in planned:
+        inventory = db.scalar(select(Inventory).where(Inventory.medicine_id == item.medicine_id))
+        if inventory is None:
+            inventory = Inventory(medicine_id=item.medicine_id, system_stock=0, physical_stock=0)
+            db.add(inventory)
+            db.flush()
+        before = inventory.physical_stock or 0
+        inventory.physical_stock = before + quantity
+        inventory.system_stock = (inventory.system_stock or 0) + quantity
+        item.received_qty = (item.received_qty or 0) + quantity
+        db.add(ProcurementReceiptItem(
+            receipt_id=receipt.id,
+            item_id=item.id,
+            medicine_id=item.medicine_id,
+            quantity=quantity,
+            stock_before=before,
+            stock_after=inventory.physical_stock,
+        ))
+        db.add(InventoryMovement(
+            medicine_id=item.medicine_id,
+            stock_before=before,
+            stock_after=inventory.physical_stock,
+            change_type=RECEIPT_CHANGE_TYPE,
+            quantity_change=quantity,
+            user_id=user.id,
+            note=movement_note,
+        ))
+
+    remaining_after = sum(
+        max(0, item.final_qty - (item.received_qty or 0)) for item in recommendation.items
+    )
+    complete = remaining_after == 0
+    recommendation.status = "received" if complete else "partially_received"
+    recommendation.received_at = now
+    recommendation.received_by = user.id
+    log_activity(
+        db, user, "procurement",
+        f"Penerimaan {code} untuk {recommendation.code}: {total} unit dari {len(planned)} item dicatat"
+        + (" (diterima lengkap)." if complete else f" (sisa {remaining_after} unit)."),
+        "procurement", recommendation.id,
+    )
+    if complete:
+        notify(
+            db, "procurement", "Pengadaan diterima lengkap",
+            f"{code}: {recommendation.code} telah diterima lengkap ({total} unit pada penerimaan ini).",
+            "success",
+        )
+    else:
+        notify(
+            db, "procurement", "Pengadaan diterima sebagian",
+            f"{code}: {total} unit diterima untuk {recommendation.code}; sisa {remaining_after} unit.",
+            "info",
+        )
+    db.commit()
+    db.refresh(recommendation)
+    return receipt
+
+
 def serialize(recommendation: ProcurementRecommendation, detail: bool = True) -> dict[str, Any]:
     assumptions = json.loads(recommendation.assumptions_json) if recommendation.assumptions_json else {}
+    totals = receipt_totals(recommendation)
     items = []
     if detail:
         for item in recommendation.items:
+            received = item.received_qty or 0
+            remaining = max(0, item.final_qty - received)
             items.append({
                 "id": item.id,
                 "medicine_id": item.medicine_id,
@@ -328,17 +507,50 @@ def serialize(recommendation: ProcurementRecommendation, detail: bool = True) ->
                 "min_stock": item.min_stock,
                 "recommended_qty": item.recommended_qty,
                 "final_qty": item.final_qty,
+                "received_qty": received,
+                "remaining_qty": remaining,
+                "receipt_complete": remaining == 0,
                 "unit_price": item.unit_price,
                 "subtotal": round(item.final_qty * item.unit_price, 2),
                 "urgency": item.urgency,
                 "reason": item.reason,
                 "adjustment_reason": item.adjustment_reason,
             })
+    receipts = []
+    if detail:
+        ordered = sorted(
+            recommendation.receipts,
+            key=lambda entry: (entry.received_at or datetime.min, entry.id),
+            reverse=True,
+        )
+        for receipt in ordered:
+            receipts.append({
+                "id": receipt.id,
+                "code": receipt.code,
+                "received_at": receipt.received_at.isoformat() if receipt.received_at else None,
+                "received_by": receipt.received_by,
+                "received_by_name": receipt.receiver.full_name if receipt.receiver else "Sistem",
+                "note": receipt.note,
+                "total_quantity": receipt.total_quantity,
+                "items": [{
+                    "id": line.id,
+                    "item_id": line.item_id,
+                    "medicine_id": line.medicine_id,
+                    "name": line.medicine.name if line.medicine else "",
+                    "code": line.medicine.code if line.medicine else "",
+                    "unit": line.medicine.unit if line.medicine else "",
+                    "quantity": line.quantity,
+                    "stock_before": line.stock_before,
+                    "stock_after": line.stock_after,
+                } for line in receipt.items],
+            })
+    receiver = recommendation.receiver
     return {
         "id": recommendation.id,
         "code": recommendation.code,
         "period_weeks": recommendation.period_weeks,
         "status": recommendation.status,
+        "status_label": status_label(recommendation.status),
         "total_estimated_cost": recommendation.total_estimated_cost,
         "created_at": recommendation.created_at.isoformat(),
         "updated_at": recommendation.updated_at.isoformat(),
@@ -346,9 +558,21 @@ def serialize(recommendation: ProcurementRecommendation, detail: bool = True) ->
         "assumptions": assumptions,
         "forecast_start": assumptions.get("forecast_start"),
         "forecast_end": assumptions.get("forecast_end"),
+        "received_at": recommendation.received_at.isoformat() if recommendation.received_at else None,
+        "received_by": recommendation.received_by,
+        "received_by_name": receiver.full_name if receiver else None,
+        "total_received_qty": totals["total_received"],
+        "total_remaining_qty": totals["total_remaining"],
+        "completed_items": totals["completed_items"],
+        "receipt_status": totals["receipt_status"],
+        "can_receive": (
+            recommendation.status in RECEIVABLE_STATUSES and int(totals["total_remaining"]) > 0
+        ),
+        "receipt_count": len(recommendation.receipts),
+        "receipts": receipts,
         "items": items,
         "total_items": len(recommendation.items),
-        "total_units": sum(item.final_qty for item in recommendation.items),
+        "total_units": totals["total_units"],
     }
 
 

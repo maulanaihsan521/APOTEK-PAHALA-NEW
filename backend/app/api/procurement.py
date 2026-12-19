@@ -8,10 +8,22 @@ from sqlalchemy.orm import Session
 from app.core.deps import get_current_user, require_admin
 from app.database.database import get_db
 from app.models.models import Medicine, ProcurementItem, ProcurementRecommendation, User
-from app.schemas.schemas import ProcurementCreate, ProcurementEditItem, ProcurementSimulation
+from app.schemas.schemas import (
+    ProcurementCreate,
+    ProcurementEditItem,
+    ProcurementReceive,
+    ProcurementSimulation,
+)
 from app.services.activity_service import log_activity, notify
 from app.services.export_service import csv_response, excel_response, pdf_response
-from app.services.procurement_service import create_recommendation, latest, serialize, simulate
+from app.services.procurement_service import (
+    create_recommendation,
+    latest,
+    receive_goods,
+    serialize,
+    simulate,
+    status_label,
+)
 
 router = APIRouter(prefix="/procurement", tags=["Pengadaan"])
 
@@ -82,9 +94,33 @@ def approve(
         raise HTTPException(status_code=400, detail="Hanya rekomendasi berstatus draf yang dapat disetujui.")
     row.status = "approved"
     log_activity(db, admin, "procurement", f"Rekomendasi {row.code} disetujui.", "procurement", row.id)
-    notify(db, "procurement", "Rekomendasi disetujui", f"{row.code} siap dijadikan daftar pembelian.", "success")
+    notify(db, "procurement", "Rekomendasi disetujui", f"{row.code} siap diterima barangnya.", "success")
     db.commit()
     db.refresh(row)
+    return serialize(row)
+
+
+@router.post("/{recommendation_id}/receive", summary="Catat penerimaan barang (Admin)")
+def receive(
+    recommendation_id: int,
+    payload: ProcurementReceive,
+    admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    row = db.get(ProcurementRecommendation, recommendation_id)
+    if not row:
+        raise HTTPException(status_code=404, detail="Rekomendasi tidak ditemukan.")
+    try:
+        receive_goods(
+            db,
+            row,
+            admin,
+            [(line.item_id, line.quantity) for line in payload.items],
+            payload.note,
+        )
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     return serialize(row)
 
 
@@ -97,8 +133,11 @@ def cancel(
     row = db.get(ProcurementRecommendation, recommendation_id)
     if not row:
         raise HTTPException(status_code=404, detail="Rekomendasi tidak ditemukan.")
-    if row.status == "approved":
-        raise HTTPException(status_code=400, detail="Rekomendasi yang sudah disetujui tidak dapat dibatalkan.")
+    if row.status in {"approved", "partially_received", "received"}:
+        raise HTTPException(
+            status_code=400,
+            detail="Rekomendasi yang sudah disetujui atau diterima tidak dapat dibatalkan.",
+        )
     row.status = "cancelled"
     log_activity(db, admin, "procurement", f"Rekomendasi {row.code} dibatalkan.", "procurement", row.id)
     db.commit()
@@ -156,7 +195,7 @@ def export_recommendation(
     ] for item in data["items"]]
     meta = {
         "Periode": f"{row.period_weeks} pekan",
-        "Status": row.status.title(),
+        "Status": status_label(row.status),
         "Kode": row.code,
     }
     if fmt == "xlsx":
@@ -175,10 +214,14 @@ def export_recommendation(
         return csv_response(df, f"Pengadaan_{row.code}")
     summary = [
         ("Kode rekomendasi", row.code),
-        ("Status", row.status.title()),
+        ("Status", status_label(row.status)),
         ("Periode pengadaan", f"{row.period_weeks} pekan"),
         ("Jumlah item", str(len(data["items"]))),
         ("Total perkiraan biaya", f"Rp {row.total_estimated_cost:,.0f}".replace(",", ".")),
+        (
+            "Barang diterima",
+            f"{data['total_received_qty']:,} dari {data['total_units']:,} unit".replace(",", "."),
+        ),
     ]
     return pdf_response(
         "Rekomendasi Pengadaan Obat", meta, summary,

@@ -226,3 +226,29 @@ class ProcurementSimulation(BaseModel):
     lead_time_days: int | None = Field(default=None, ge=0, le=365)
     safety_stock_days: int | None = Field(default=None, ge=0, le=365)
     rounding_unit: int | None = Field(default=None, ge=1, le=1000)
+
+
+class ProcurementReceiptLine(BaseModel):
+    item_id: int = Field(gt=0)
+    quantity: int = Field(ge=1, le=1_000_000)
+
+
+class ProcurementReceive(BaseModel):
+    """Penerimaan barang (penuh/sebagian per item) untuk rekomendasi disetujui."""
+
+    note: str | None = Field(default=None, max_length=300)
+    items: list[ProcurementReceiptLine] = Field(min_length=1, max_length=500)
+
+    @field_validator("note")
+    @classmethod
+    def clean_note(cls, value: str | None) -> str | None:
+        cleaned = (value or "").strip()
+        return cleaned or None
+
+    @field_validator("items")
+    @classmethod
+    def unique_items(cls, value: list[ProcurementReceiptLine]) -> list[ProcurementReceiptLine]:
+        ids = [line.item_id for line in value]
+        if len(ids) != len(set(ids)):
+            raise ValueError("Item penerimaan tidak boleh dikirim lebih dari sekali.")
+        return value

@@ -244,6 +244,7 @@ def change_type_label(value: str | None) -> str:
         "pengurangan": "Pengurangan",
         "koreksi": "Koreksi",
         "import": "Import",
+        "penerimaan_pengadaan": "Penerimaan pengadaan",
     }.get(value or "", (value or DASH).replace("_", " ").title())
 
 

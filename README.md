@@ -1,4 +1,4 @@
-# Apotek Pahala Desktop 1.7.1
+# Apotek Pahala Desktop 1.8.0
 
 Aplikasi Windows untuk mengelola stok apotek dan memprediksi permintaan obat. Antarmuka desktop memakai PySide6, layanan lokal memakai FastAPI dan SQLite, dan model prediksi otomatis memakai Extra Trees.
 
@@ -40,6 +40,12 @@ Riwayat versi terpasang berada di `%LOCALAPPDATA%\ApotekPahalaDesktop\Data\ungga
 
 Pada halaman **Pengadaan**, tombol **Simulasi Asumsi** membuka perhitungan sementara untuk waktu tunggu, stok pengaman, dan pembulatan pembelian. Jendela menampilkan total usulan, estimasi biaya, ringkasan dampak, serta perbandingan per item terhadap pengaturan aktif. Periode mengikuti draf rekomendasi yang sedang tampil, atau periode bawaan pengaturan bila belum ada draf. Simulasi tidak menyimpan pengaturan, draf, maupun riwayat; menutup jendela membuang asumsi sementara. Tombol **Kembalikan ke asumsi aktif** memuat ulang nilai simulasi ke pengaturan yang berlaku.
 
+## Penerimaan barang pengadaan
+
+Rekomendasi berstatus **Disetujui** dapat diterima barangnya oleh Admin melalui tombol **Terima Barang** pada halaman **Pengadaan**. Jendela penerimaan mengisi otomatis jumlah sisa setiap item; ubah jumlah bila barang datang sebagian, atau gunakan **Kosongkan** lalu isi hanya item yang benar-benar datang. Penerimaan dapat dicatat beberapa kali sampai seluruh item lengkap.
+
+Setiap penyimpanan menambah stok fisik dan stok sistem obat sesuai jumlah yang diterima, mencatat mutasi stok bertipe **Penerimaan pengadaan** beserta kode penerimaan (`KODE-R01`, `KODE-R02`, …), dan menyimpan riwayat penerimaan pada rincian rekomendasi. Status rekomendasi berubah menjadi **Diterima sebagian** atau **Diterima lengkap**. Jumlah yang melebihi sisa item dan penerimaan ulang atas rekomendasi yang sudah lengkap ditolak tanpa mengubah stok. Rekomendasi yang sudah disetujui atau diterima tidak dapat dibatalkan maupun diubah jumlah finalnya. Petugas hanya dapat melihat kemajuan penerimaan.
+
 ## Pengujian
 
 Jalankan kedua kelompok tes secara terpisah karena masing-masing memakai paket Python bernama `app`.
@@ -56,6 +62,6 @@ Jalankan kedua kelompok tes secara terpisah karena masing-masing memakai paket P
 - `mobile-web/dist/` memuat hasil kompilasi antarmuka web yang tersedia di proyek ini.
 - `packaging/` memuat skrip pembuatan MSI untuk Windows x64. Skrip memerlukan Python embeddable di `work/embed`, WiX dengan Candle dan Light di `work/wix`, serta kompilator C# .NET Framework. Jalankan `packaging/runtime.py` sebelum `packaging/build.py`.
 
-Setelah MSI terbentuk, jalankan `python packaging/build_setup.py rilis/ApotekPahala-1.7.1-x64.msi` untuk membuat pemasang EXE dengan logo aplikasi.
+Setelah MSI terbentuk, jalankan `python packaging/build_setup.py rilis/ApotekPahala-1.8.0-x64.msi` untuk membuat pemasang EXE dengan logo aplikasi.
 
 Data apotek, arsip kasir, profil pengguna, berkas rahasia, hasil prediksi dan paket instalasi disimpan terpisah. Gunakan data yang diizinkan untuk pengujian dan periksa perubahan dengan `git status` sebelum mengirim commit.

@@ -13,6 +13,7 @@ from app.models.models import (
     Medicine, ModelEvaluation, ProcurementRecommendation, Sale, User, WeatherData,
 )
 from app.services.inventory_service import inventory_rows
+from app.services.procurement_service import status_label as procurement_status_label
 from app.core.config import DATA_LABEL, DATA_SOURCE_NOTE
 
 REPORT_TYPES = {
@@ -216,10 +217,15 @@ def build_report(
             items = recommendation.items
             summary = [
                 ("Kode rekomendasi", recommendation.code),
-                ("Status", recommendation.status.title()),
+                ("Status", procurement_status_label(recommendation.status)),
                 ("Periode", f"{recommendation.period_weeks} pekan"),
                 ("Jumlah item", f"{len(items)} obat"),
                 ("Total perkiraan", _format_rupiah(recommendation.total_estimated_cost)),
+                (
+                    "Barang diterima",
+                    f"{sum(item.received_qty or 0 for item in items)} dari "
+                    f"{sum(item.final_qty for item in items)} unit",
+                ),
             ]
             columns = ["Nama Obat", "Stok Saat Ini", "Prediksi Kebutuhan", "Stok Pengaman",
                        "Rekomendasi", "Jumlah Final", "Urgensi"]

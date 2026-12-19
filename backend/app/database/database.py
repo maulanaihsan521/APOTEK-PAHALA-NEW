@@ -39,8 +39,9 @@ def ensure_schema(bind=None) -> None:
     database dari versi sebelumnya tetap dapat dibuka setelah pembaruan.
     Kolom baru selalu punya DEFAULT sehingga baris lama langsung valid:
     token_version 0 (token lama tanpa klaim ver diperlakukan versi 0),
-    avg_weekly_demand 0 (dihitung ulang saat startup/data berubah), dan
-    stock_thresholds_auto 1 (ambang stok mengikuti data penjualan).
+    avg_weekly_demand 0 (dihitung ulang saat startup/data berubah),
+    stock_thresholds_auto 1 (ambang stok mengikuti data penjualan), dan
+    received_qty 0 (rekomendasi lama belum menerima barang).
     """
     additions = {
         "medicines": {
@@ -50,6 +51,8 @@ def ensure_schema(bind=None) -> None:
         },
         "model_evaluations": {"wape": "FLOAT"},
         "users": {"token_version": "INTEGER DEFAULT 0"},
+        "procurement_items": {"received_qty": "INTEGER DEFAULT 0"},
+        "procurement_recommendations": {"received_at": "DATETIME", "received_by": "INTEGER"},
     }
     target = bind if bind is not None else engine
     with target.begin() as connection:
@@ -64,11 +67,13 @@ def ensure_schema(bind=None) -> None:
                     connection.exec_driver_sql(
                         f"ALTER TABLE {table} ADD COLUMN {name} {ddl}"
                     )
-    # Tabel baru iterasi 2 (daftar cabut token); checkfirst menjaga
-    # database lama maupun baru sama-sama aman.
-    from app.models.models import RevokedToken
+    # Tabel baru (daftar cabut token iterasi 2, penerimaan barang iterasi 8);
+    # checkfirst menjaga database lama maupun baru sama-sama aman.
+    from app.models.models import ProcurementReceipt, ProcurementReceiptItem, RevokedToken
 
     RevokedToken.__table__.create(bind=target, checkfirst=True)
+    ProcurementReceipt.__table__.create(bind=target, checkfirst=True)
+    ProcurementReceiptItem.__table__.create(bind=target, checkfirst=True)
 
 
 def get_db() -> Generator[Session, None, None]:

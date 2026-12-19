@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QHeaderView,
     QLabel,
+    QLineEdit,
     QSpinBox,
     QTextEdit,
     QVBoxLayout,
@@ -49,6 +50,73 @@ URGENCY_TONES = {
     "sedang": "info",
     "rendah": "success",
 }
+
+STATUS_LABELS = {
+    "draft": "Draf",
+    "approved": "Disetujui",
+    "partially_received": "Diterima sebagian",
+    "received": "Diterima lengkap",
+    "cancelled": "Dibatalkan",
+}
+
+STATUS_TONES = {
+    "draft": "warning",
+    "approved": "info",
+    "partially_received": "primary",
+    "received": "success",
+    "cancelled": "neutral",
+}
+
+
+def procurement_status_label(status: str | None) -> str:
+    key = status or "draft"
+    return STATUS_LABELS.get(key, key.replace("_", " ").title())
+
+
+def procurement_status_tone(status: str | None) -> str:
+    return STATUS_TONES.get(status or "draft", "neutral")
+
+
+def receipt_summary(data: dict) -> str:
+    """Ringkasan kemajuan penerimaan barang sebuah rekomendasi."""
+    status = data.get("status", "draft")
+    if status in {"draft", "cancelled"}:
+        return ""
+    items = data.get("items", []) or []
+    total_units = int(
+        data.get("total_units", sum(int(item.get("final_qty", 0) or 0) for item in items)) or 0
+    )
+    received = int(
+        data.get("total_received_qty", sum(int(item.get("received_qty", 0) or 0) for item in items)) or 0
+    )
+    remaining = int(data.get("total_remaining_qty", max(0, total_units - received)) or 0)
+    total_items = int(data.get("total_items", len(items)) or 0)
+    completed = int(data.get("completed_items", sum(
+        1 for item in items
+        if int(item.get("final_qty", 0) or 0) > 0
+        and int(item.get("final_qty", 0) or 0) - int(item.get("received_qty", 0) or 0) <= 0
+    )) or 0)
+    # Item dengan jumlah final 0 tidak dihitung sebagai item yang menunggu diterima.
+    active_items = sum(1 for item in items if int(item.get("final_qty", 0) or 0) > 0)
+    item_total = active_items or total_items
+    if status == "received" or (total_units > 0 and remaining == 0 and received > 0):
+        text = f"Diterima lengkap {number(received)} dari {number(total_units)} unit"
+        if item_total:
+            text += f" ({number(completed)} dari {number(item_total)} item pembelian selesai)"
+        received_at = data.get("received_at")
+        if received_at:
+            text += f" · penerimaan terakhir {format_datetime(received_at)}"
+        return text + ". Stok obat sudah diperbarui dan mutasi tercatat."
+    if received > 0:
+        return (
+            f"Penerimaan sebagian: {number(received)} dari {number(total_units)} unit sudah diterima "
+            f"({number(completed)} dari {number(item_total)} item pembelian selesai). Sisa {number(remaining)} unit."
+        )
+    return f"Belum ada barang diterima. Total {number(total_units)} unit menunggu penerimaan barang."
+
+
+def receipt_summary_tone(data: dict) -> str:
+    return "success" if data.get("status") == "received" else "info"
 
 
 def draft_warning(data: dict) -> str:
@@ -501,6 +569,279 @@ class ProcurementSimulationDialog(QDialog):
         self.table.scrollToTop()
 
 
+class ProcurementReceiveDialog(QDialog):
+    """Catat penerimaan barang (lengkap atau sebagian per item)."""
+
+    def __init__(self, api, data: dict, parent: QWidget | None = None, on_saved=None) -> None:
+        super().__init__(parent)
+        self.api = api
+        self.data = data or {}
+        self.on_saved = on_saved
+        self._runner = AsyncRunner(self)
+        self._items: list[dict] = list(self.data.get("items", []) or [])
+        self._spins: dict[int, QSpinBox] = {}
+        self._saving = False
+
+        self.setWindowTitle("Terima Barang Pengadaan")
+        self.setModal(True)
+        self.resize(820, 660)
+        self.setMinimumWidth(720)
+        self.setStyleSheet(
+            f"QDialog {{ background: {theme.tokens['surface']}; }}"
+            f"QLabel#DialogTitle {{ font-size: 17px; font-weight: 800; color: {theme.tokens['text']}; }}"
+        )
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(22, 18, 22, 16)
+        layout.setSpacing(10)
+
+        head = QHBoxLayout()
+        head.setSpacing(11)
+        head.addWidget(IconBox("package", "primary", "primary_soft", 38, 18))
+        head_text = QVBoxLayout()
+        head_text.setSpacing(2)
+        title = QLabel("Terima Barang Pengadaan")
+        title.setObjectName("DialogTitle")
+        head_text.addWidget(title)
+        remaining_total = sum(int(item.get("remaining_qty", 0) or 0) for item in self._items)
+        subtitle = QLabel(
+            f"{self.data.get('code', '-')} · {len(self._items)} item · sisa {number(remaining_total)} unit. "
+            "Isi jumlah yang benar-benar datang; stok obat diperbarui otomatis setelah disimpan."
+        )
+        subtitle.setObjectName("Muted")
+        subtitle.setWordWrap(True)
+        head_text.addWidget(subtitle)
+        head.addLayout(head_text, 1)
+        layout.addLayout(head)
+        layout.addWidget(Divider(self))
+
+        self.summary_banner = InlineBanner("", "info")
+        layout.addWidget(self.summary_banner)
+
+        table_head = QHBoxLayout()
+        table_head.setContentsMargins(0, 0, 0, 0)
+        table_head.setSpacing(8)
+        table_title = QLabel("Rincian penerimaan per item")
+        table_title.setStyleSheet("font-size: 13px; font-weight: 800;")
+        table_head.addWidget(table_title)
+        table_head.addStretch(1)
+        self.fill_button = ThemedButton("Terima Semua", "ghost", "check", compact=True)
+        self.clear_button = ThemedButton("Kosongkan", "ghost", "x", compact=True)
+        table_head.addWidget(self.fill_button)
+        table_head.addWidget(self.clear_button)
+        layout.addLayout(table_head)
+
+        self.table = Table(["Nama Obat", "Final", "Diterima", "Sisa", "Terima Sekarang"])
+        self.table.setMinimumHeight(200)
+        header = self.table.horizontalHeader()
+        header.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        for column, width in ((1, 64), (2, 80), (3, 60), (4, 150)):
+            self.table.setColumnWidth(column, width)
+        header_item = self.table.horizontalHeaderItem(0)
+        if header_item:
+            header_item.setTextAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        for column in range(1, 5):
+            item = self.table.horizontalHeaderItem(column)
+            if item:
+                item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        self.table.verticalHeader().setDefaultSectionSize(50)
+        self._build_rows()
+        layout.addWidget(self.table, 1)
+
+        self.note_input = QLineEdit()
+        self.note_input.setMaxLength(300)
+        self.note_input.setPlaceholderText("Nomor surat jalan / catatan (opsional)")
+        self.note_input.setMinimumHeight(36)
+        layout.addWidget(Field(
+            "Catatan penerimaan",
+            self.note_input,
+            hint="Contoh: Surat jalan SJ-001. Catatan ikut tersimpan pada riwayat penerimaan dan mutasi stok.",
+        ))
+
+        self.error = QLabel("")
+        self.error.setObjectName("ErrorText")
+        self.error.setWordWrap(True)
+        self.error.hide()
+        layout.addWidget(self.error)
+
+        footer = QHBoxLayout()
+        footer.setSpacing(8)
+        hint = QLabel("Stok fisik dan stok sistem bertambah otomatis; mutasi tercatat atas nama Anda.")
+        hint.setObjectName("MutedSmall")
+        hint.setWordWrap(True)
+        footer.addWidget(hint, 1)
+        self.cancel_button = ThemedButton("Batal", "outline")
+        self.cancel_button.clicked.connect(self.reject)
+        footer.addWidget(self.cancel_button)
+        self.save_button = ThemedButton("Simpan Penerimaan", "primary", "check")
+        self.save_button.clicked.connect(self._submit)
+        footer.addWidget(self.save_button)
+        layout.addLayout(footer)
+
+        for spin in self._spins.values():
+            spin.valueChanged.connect(self._update_summary)
+        self.fill_button.clicked.connect(lambda _checked=False: self._fill_all(True))
+        self.clear_button.clicked.connect(lambda _checked=False: self._fill_all(False))
+        self._update_summary()
+
+    # ------------------------------------------------------------------
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        fit_dialog_to_screen(self)
+
+    def _build_rows(self) -> None:
+        self.table.setRowCount(0)
+        self.table.setRowCount(len(self._items))
+        for row, item in enumerate(self._items):
+            unit = str(item.get("unit", "") or "")
+            final_qty = int(item.get("final_qty", 0) or 0)
+            received = int(item.get("received_qty", 0) or 0)
+            remaining = int(item.get("remaining_qty", max(0, final_qty - received)) or 0)
+            remaining = max(0, remaining)
+            name_widget = QWidget()
+            name_layout = QVBoxLayout(name_widget)
+            name_layout.setContentsMargins(4, 3, 4, 3)
+            name_layout.setSpacing(0)
+            name = ElidedLabel(str(item.get("name", "-")))
+            name.setObjectName("TablePrimary")
+            name_layout.addWidget(name)
+            meta = ElidedLabel(f"{item.get('code', '')} · {unit}")
+            meta.setObjectName("TableMeta")
+            name_layout.addWidget(meta)
+            self.table.setCellWidget(row, 0, name_widget)
+            self.table.add_item(row, 1, number(final_qty), Qt.AlignmentFlag.AlignRight)
+            self.table.add_item(
+                row, 2, number(received), Qt.AlignmentFlag.AlignRight,
+                color=theme.tokens["primary"] if received else theme.tokens["muted"],
+                bold=received > 0,
+            )
+            self.table.add_item(
+                row, 3, number(remaining), Qt.AlignmentFlag.AlignRight,
+                color=theme.tokens["success"] if remaining == 0 else theme.tokens["text"],
+                bold=remaining > 0,
+            )
+            spin = QSpinBox()
+            spin.setRange(0, remaining)
+            spin.setValue(remaining)
+            spin.setSuffix(f" {unit}" if unit else "")
+            spin.setMinimumHeight(34)
+            spin.setAlignment(Qt.AlignmentFlag.AlignRight)
+            spin.setEnabled(remaining > 0)
+            spin.setToolTip(
+                f"Maksimal sisa penerimaan {number(remaining)} {unit}.".strip()
+                if remaining > 0 else "Item ini sudah diterima lengkap."
+            )
+            holder = QWidget()
+            holder_layout = QHBoxLayout(holder)
+            holder_layout.setContentsMargins(4, 4, 4, 4)
+            holder_layout.addWidget(spin)
+            self.table.setCellWidget(row, 4, holder)
+            item_id = item.get("id")
+            if item_id is not None:
+                self._spins[int(item_id)] = spin
+
+    def _quantities(self) -> list[tuple[int, int]]:
+        lines: list[tuple[int, int]] = []
+        for item in self._items:
+            item_id = item.get("id")
+            if item_id is None:
+                continue
+            spin = self._spins.get(int(item_id))
+            if spin is not None and spin.value() > 0:
+                lines.append((int(item_id), int(spin.value())))
+        return lines
+
+    def _fill_all(self, full: bool) -> None:
+        if self._saving:
+            return
+        for item in self._items:
+            item_id = item.get("id")
+            spin = self._spins.get(int(item_id)) if item_id is not None else None
+            if spin is None or spin.maximum() <= 0:
+                continue
+            spin.setValue(spin.maximum() if full else 0)
+        self._update_summary()
+
+    def _update_summary(self, *_args) -> None:
+        lines = self._quantities()
+        selected = sum(quantity for _item_id, quantity in lines)
+        remaining_total = sum(int(item.get("remaining_qty", 0) or 0) for item in self._items)
+        remaining_after = max(0, remaining_total - selected)
+        total_units = int(self.data.get("total_units", 0) or 0)
+        received_before = int(self.data.get("total_received_qty", 0) or 0)
+        if selected <= 0:
+            self.summary_banner.set_message(
+                f"Belum ada jumlah yang diisi. Isi minimal 1 unit pada salah satu item. "
+                f"Sisa penerimaan {number(remaining_total)} unit.",
+                "warning",
+            )
+        elif remaining_after == 0:
+            self.summary_banner.set_message(
+                f"Semua sisa penerimaan akan dicatat: {number(selected)} unit dari {len(lines)} item. "
+                f"Setelah disimpan, total diterima {number(received_before + selected)} dari "
+                f"{number(total_units)} unit dan status menjadi Diterima lengkap.",
+                "success",
+            )
+        else:
+            self.summary_banner.set_message(
+                f"Diterima sekarang: {number(selected)} unit dari {len(lines)} item. "
+                f"Sisa setelah disimpan: {number(remaining_after)} unit; status menjadi Diterima sebagian.",
+                "info",
+            )
+        if hasattr(self, "save_button"):
+            self.save_button.setEnabled(selected > 0 and not self._saving)
+            self.fill_button.setEnabled(
+                not self._saving and any(spin.maximum() > 0 for spin in self._spins.values())
+            )
+            self.clear_button.setEnabled(not self._saving and selected > 0)
+
+    def _set_busy(self, busy: bool) -> None:
+        self._saving = busy
+        self.save_button.setText("Menyimpan penerimaan..." if busy else "Simpan Penerimaan")
+        self.cancel_button.setEnabled(not busy)
+        self.note_input.setEnabled(not busy)
+        for spin in self._spins.values():
+            spin.setEnabled(not busy and spin.maximum() > 0)
+        if busy:
+            self.fill_button.setEnabled(False)
+            self.clear_button.setEnabled(False)
+        self._update_summary()
+
+    def _submit(self) -> None:
+        if self._saving:
+            return
+        lines = self._quantities()
+        if not lines:
+            self.error.setText("Isi minimal 1 unit untuk salah satu item.")
+            self.error.show()
+            return
+        payload = {
+            "items": [{"item_id": item_id, "quantity": quantity} for item_id, quantity in lines],
+            "note": self.note_input.text().strip() or None,
+        }
+        recommendation_id = self.data.get("id")
+        self.error.hide()
+        self._set_busy(True)
+
+        def task() -> Any:
+            return self.api.post(f"/procurement/{recommendation_id}/receive", payload, timeout=90)
+
+        def ok(result: Any) -> None:
+            self._set_busy(False)
+            if self.on_saved:
+                self.on_saved(result)
+            self.accept()
+
+        def bad(message: str, status: int) -> None:
+            self._set_busy(False)
+            text = message or "Penerimaan barang gagal disimpan."
+            if status == 400:
+                text += " Tutup jendela ini lalu muat ulang rekomendasi untuk melihat data terbaru."
+            self.error.setText(text)
+            self.error.show()
+
+        self._runner.submit(task, ok, bad)
+
+
 class GenerateDialog(FormDialog):
     def __init__(self, api, parent=None, on_saved=None) -> None:
         self.api = api
@@ -584,13 +925,17 @@ class ItemDetailDialog(QDialog):
             left.addLayout(self._row(label, value))
         right = QVBoxLayout()
         right.setSpacing(7)
+        received = int(item.get("received_qty", 0) or 0)
+        remaining = int(item.get("remaining_qty", max(0, int(item.get("final_qty", 0) or 0) - received)) or 0)
         for label, value in (
             ("Saran sistem", f"{number(item.get('recommended_qty'))} {item.get('unit', '')}"),
             ("Jumlah final", f"{number(item.get('final_qty'))} {item.get('unit', '')}"),
+            ("Sudah diterima", f"{number(received)} {item.get('unit', '')}"),
+            ("Sisa penerimaan", f"{number(remaining)} {item.get('unit', '')}"),
             ("Harga beli satuan", rupiah(item.get("unit_price"))),
             ("Subtotal", rupiah(item.get("subtotal"))),
         ):
-            right.addLayout(self._row(label, value, bold=label in {"Jumlah final", "Subtotal"}))
+            right.addLayout(self._row(label, value, bold=label in {"Jumlah final", "Subtotal", "Sisa penerimaan"}))
         grid.addLayout(left, 1)
         grid.addLayout(right, 1)
         layout.addLayout(grid)
@@ -726,9 +1071,19 @@ class ProcurementPage(PageBase):
         self.approve_button.clicked.connect(self._approve)
         self.approve_button.setVisible(self.is_admin)
         action_row.addWidget(self.approve_button)
+        self.receive_button = ThemedButton("Terima Barang", "primary", "package")
+        self.receive_button.setToolTip(
+            "Catat barang datang (lengkap atau sebagian per item). Stok obat bertambah otomatis dan mutasi tercatat."
+        )
+        self.receive_button.clicked.connect(self._receive)
+        self.receive_button.setVisible(self.is_admin)
+        action_row.addWidget(self.receive_button)
         detail_head.addLayout(action_row)
         detail_card_head = detail_head
         self.detail_card.body.addLayout(detail_card_head)
+        self.receipt_banner = InlineBanner("", "info")
+        self.receipt_banner.hide()
+        self.detail_card.body.addWidget(self.receipt_banner)
         self.table = Table(
             [
                 "Nama Obat",
@@ -737,6 +1092,8 @@ class ProcurementPage(PageBase):
                 "Aman",
                 "Usulan",
                 "Final",
+                "Diterima",
+                "Sisa",
                 "Subtotal",
                 "Urgensi",
                 "Aksi",
@@ -744,7 +1101,10 @@ class ProcurementPage(PageBase):
         )
         self.table.setMinimumHeight(430)
         self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
-        for column, width in ((1, 60), (2, 76), (3, 58), (4, 64), (5, 62), (6, 114), (7, 76), (8, 78)):
+        for column, width in (
+            (1, 62), (2, 64), (3, 56), (4, 56), (5, 62),
+            (6, 66), (7, 58), (8, 108), (9, 68), (10, 64),
+        ):
             self.table.setColumnWidth(column, width)
         item = self.table.horizontalHeaderItem(0)
         if item:
@@ -797,6 +1157,7 @@ class ProcurementPage(PageBase):
 
         self.approve_button.setEnabled(False)
         self.cancel_button.setEnabled(False)
+        self.receive_button.setEnabled(False)
 
     # ------------------------------------------------------------------
     def on_show(self) -> None:
@@ -901,16 +1262,22 @@ class ProcurementPage(PageBase):
         self.detail_card.show()
         self.stats_row_visible(True)
         status = data.get("status", "draft")
-        status_tones = {"draft": "warning", "approved": "success", "cancelled": "neutral"}
         self.detail_title.setText(f"Rekomendasi {data.get('code', '-')}")
         self.detail_subtitle.setText(
             f"Dibuat {format_datetime(data.get('created_at'))} · diperbarui {format_datetime(data.get('updated_at'))}"
         )
-        label = {"draft": "Draf", "approved": "Disetujui", "cancelled": "Dibatalkan"}.get(status, status.title())
+        label = procurement_status_label(status)
         self.status_badge.setText(label)
-        self.status_badge.set_tone(status_tones.get(status, "neutral"))
+        self.status_badge.set_tone(procurement_status_tone(status))
         self.approve_button.setEnabled(self.is_admin and status == "draft")
-        self.cancel_button.setEnabled(self.is_admin and status != "approved" and status != "cancelled")
+        self.cancel_button.setEnabled(self.is_admin and status == "draft")
+        self.receive_button.setEnabled(self.is_admin and bool(data.get("can_receive")))
+        receipt_text = receipt_summary(data)
+        if receipt_text:
+            self.receipt_banner.set_message(receipt_text, receipt_summary_tone(data))
+            self.receipt_banner.show()
+        else:
+            self.receipt_banner.hide()
         assumptions = data.get("assumptions", {}) or {}
         lead = assumptions.get("lead_time_days", 7)
         safety = assumptions.get("safety_stock_days", 14)
@@ -975,12 +1342,28 @@ class ProcurementPage(PageBase):
                 row, 4, number(item.get("recommended_qty")),
                 Qt.AlignmentFlag.AlignRight, color=theme.tokens["muted"],
             )
+            received = int(item.get("received_qty", 0) or 0)
+            remaining = int(
+                item.get("remaining_qty", max(0, int(item.get("final_qty", 0) or 0) - received)) or 0
+            )
             self.table.add_item(
                 row, 5, number(item.get("final_qty")),
                 Qt.AlignmentFlag.AlignRight, color=theme.tokens["primary"], bold=True,
             )
+            received_cell = self.table.add_item(
+                row, 6, number(received), Qt.AlignmentFlag.AlignRight,
+                color=theme.tokens["primary"] if received else theme.tokens["muted"], bold=received > 0,
+            )
+            received_cell.setToolTip(
+                f"Diterima kumulatif {number(received)} dari {number(item.get('final_qty'))} {item.get('unit', '')}."
+            )
+            remaining_cell = self.table.add_item(
+                row, 7, number(remaining), Qt.AlignmentFlag.AlignRight,
+                color=theme.tokens["muted"] if remaining == 0 else theme.tokens["text"], bold=remaining > 0,
+            )
+            remaining_cell.setToolTip(f"Sisa yang belum diterima {number(remaining)} {item.get('unit', '')}.")
             self.table.add_item(
-                row, 6, rupiah(item.get("subtotal")),
+                row, 8, rupiah(item.get("subtotal")),
                 Qt.AlignmentFlag.AlignRight, bold=True,
             )
             badge = Badge(urgency_label(item.get("urgency")), URGENCY_TONES.get(item.get("urgency", ""), "neutral"))
@@ -988,7 +1371,7 @@ class ProcurementPage(PageBase):
             holder_layout = QHBoxLayout(holder)
             holder_layout.setContentsMargins(0, 0, 0, 0)
             holder_layout.addWidget(badge, 0, Qt.AlignmentFlag.AlignCenter)
-            self.table.setCellWidget(row, 7, holder)
+            self.table.setCellWidget(row, 9, holder)
             actions = QWidget()
             actions_layout = QHBoxLayout(actions)
             actions_layout.setContentsMargins(0, 0, 0, 0)
@@ -1000,13 +1383,18 @@ class ProcurementPage(PageBase):
                 edit = IconButton("pencil-line", "Ubah jumlah final", "primary", 30, 16, "ghost")
                 edit.clicked.connect(lambda _checked=False, value=item: self._edit_item(value))
                 actions_layout.addWidget(edit)
-            self.table.setCellWidget(row, 8, actions)
+            self.table.setCellWidget(row, 10, actions)
         self.table.scrollToTop()
         notes = data.get("notes")
         footer = (
             f"{len(items)} item · total {number(data.get('total_units', 0))} unit · "
             f"estimasi {rupiah(data.get('total_estimated_cost', 0))}."
         )
+        if data.get("receipt_count"):
+            footer += (
+                f" Penerimaan: {number(data.get('total_received_qty', 0))} dari "
+                f"{number(data.get('total_units', 0))} unit dalam {data.get('receipt_count')} transaksi."
+            )
         if notes:
             footer += f" Catatan: {notes}"
         self.detail_footer.setText(footer)
@@ -1014,14 +1402,13 @@ class ProcurementPage(PageBase):
     def _render_history(self) -> None:
         self.history_table.setRowCount(0)
         self.history_table.setRowCount(len(self._history))
-        status_tones = {"draft": "warning", "approved": "success", "cancelled": "neutral"}
         for row, item in enumerate(self._history):
             status = item.get("status", "draft")
             self.history_table.add_item(row, 0, item.get("code", "-"), bold=True)
             self.history_table.add_item(row, 1, format_datetime(item.get("created_at")))
             self.history_table.add_item(row, 2, f"{item.get('period_weeks', '-')} pekan")
-            label = {"draft": "Draf", "approved": "Disetujui", "cancelled": "Dibatalkan"}.get(status, status.title())
-            badge = Badge(label, status_tones.get(status, "neutral"))
+            label = procurement_status_label(status)
+            badge = Badge(label, procurement_status_tone(status))
             holder = QWidget()
             holder_layout = QHBoxLayout(holder)
             holder_layout.setContentsMargins(0, 0, 0, 0)
@@ -1112,6 +1499,26 @@ class ProcurementPage(PageBase):
             lambda message, status: self._failed(message, status, serial),
         )
 
+    def _receive(self) -> None:
+        if not self._current or not self.is_admin:
+            return
+        if not self._current.get("can_receive"):
+            self.toast("Tidak ada sisa barang yang dapat diterima.", "info")
+            return
+        dialog = ProcurementReceiveDialog(
+            self.api, self._current, self, on_saved=self._received
+        )
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            self.toast("Penerimaan barang dicatat.", "success")
+
+    def _received(self, result: dict) -> None:
+        if not result:
+            return
+        self._current = result
+        self._selected_id = result.get("id")
+        self._show_detail(result)
+        self._refresh_history()
+
     def _approve(self) -> None:
         if not self._current or not self.is_admin:
             return
@@ -1119,8 +1526,8 @@ class ProcurementPage(PageBase):
         if not ConfirmDialog.ask(
             self,
             "Tetap setujui draf ini?" if warning else "Setujui rekomendasi?",
-            (warning + " " if warning else "") + f"Rekomendasi {self._current.get('code', '')} akan ditandai disetujui dan siap dijadikan daftar pembelian. "
-            "Jumlah final tidak dapat diubah setelah disetujui.",
+            (warning + " " if warning else "") + f"Rekomendasi {self._current.get('code', '')} akan ditandai disetujui dan siap diterima barangnya. "
+            "Jumlah final tidak dapat diubah setelah disetujui. Gunakan tombol Terima Barang untuk mencatat barang datang.",
             "Tetap setujui" if warning else "Ya, setujui",
             danger=bool(warning),
         ):

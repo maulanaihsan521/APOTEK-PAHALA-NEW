@@ -1,9 +1,9 @@
 """Model relasional Apotek Pahala.
 
-Mencakup 15 tabel inti: roles, users, medicines, sales, weather_data, inventory,
+Mencakup 17 tabel inti: roles, users, medicines, sales, weather_data, inventory,
 inventory_movements, prediction_runs, prediction_results, model_evaluations,
-procurement_recommendations, procurement_items, application_settings,
-activity_logs, notifications.
+procurement_recommendations, procurement_items, procurement_receipts,
+procurement_receipt_items, application_settings, activity_logs, notifications.
 """
 from __future__ import annotations
 
@@ -249,12 +249,21 @@ class ProcurementRecommendation(Base):
     assumptions_json: Mapped[str | None] = mapped_column(Text)
     notes: Mapped[str | None] = mapped_column(String(300))
     created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    # Iterasi 8: penerimaan barang pengadaan. received_at menyimpan waktu
+    # penerimaan terakhir; status berubah menjadi partially_received /
+    # received setelah stok diperbarui.
+    received_at: Mapped[datetime | None] = mapped_column(DateTime)
+    received_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
 
     items: Mapped[list["ProcurementItem"]] = relationship(
         back_populates="recommendation", cascade="all, delete-orphan"
     )
+    receipts: Mapped[list["ProcurementReceipt"]] = relationship(
+        back_populates="recommendation", cascade="all, delete-orphan", order_by="ProcurementReceipt.id"
+    )
+    receiver: Mapped[User | None] = relationship(foreign_keys=[received_by])
 
 
 class ProcurementItem(Base):
@@ -276,8 +285,52 @@ class ProcurementItem(Base):
     urgency: Mapped[str] = mapped_column(String(20), default="rendah")
     reason: Mapped[str | None] = mapped_column(String(400))
     adjustment_reason: Mapped[str | None] = mapped_column(String(400))
+    # Iterasi 8: jumlah kumulatif yang sudah diterima (0..final_qty).
+    received_qty: Mapped[int] = mapped_column(Integer, default=0)
 
     recommendation: Mapped[ProcurementRecommendation] = relationship(back_populates="items")
+    medicine: Mapped[Medicine] = relationship()
+
+
+class ProcurementReceipt(Base):
+    """Satu transaksi penerimaan barang untuk rekomendasi yang disetujui."""
+
+    __tablename__ = "procurement_receipts"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    code: Mapped[str] = mapped_column(String(60), unique=True, nullable=False)
+    recommendation_id: Mapped[int] = mapped_column(
+        ForeignKey("procurement_recommendations.id"), nullable=False, index=True
+    )
+    received_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    received_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    note: Mapped[str | None] = mapped_column(String(300))
+    total_quantity: Mapped[int] = mapped_column(Integer, default=0)
+
+    recommendation: Mapped[ProcurementRecommendation] = relationship(back_populates="receipts")
+    receiver: Mapped[User | None] = relationship(foreign_keys=[received_by])
+    items: Mapped[list["ProcurementReceiptItem"]] = relationship(
+        back_populates="receipt", cascade="all, delete-orphan", order_by="ProcurementReceiptItem.id"
+    )
+
+
+class ProcurementReceiptItem(Base):
+    """Rincian per item pada satu transaksi penerimaan barang."""
+
+    __tablename__ = "procurement_receipt_items"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    receipt_id: Mapped[int] = mapped_column(
+        ForeignKey("procurement_receipts.id"), nullable=False, index=True
+    )
+    item_id: Mapped[int] = mapped_column(ForeignKey("procurement_items.id"), nullable=False, index=True)
+    medicine_id: Mapped[int] = mapped_column(ForeignKey("medicines.id"), nullable=False)
+    quantity: Mapped[int] = mapped_column(Integer, nullable=False)
+    stock_before: Mapped[int] = mapped_column(Integer, default=0)
+    stock_after: Mapped[int] = mapped_column(Integer, default=0)
+
+    receipt: Mapped[ProcurementReceipt] = relationship(back_populates="items")
+    item: Mapped[ProcurementItem] = relationship()
     medicine: Mapped[Medicine] = relationship()
 
 
