@@ -1,4 +1,4 @@
-# Analisis AI di Apotek Pahala 1.6
+# Analisis AI di Apotek Pahala 1.7
 
 Masuk sebagai Admin dan pilih **Ringkasan → Analisis AI**. Kamu juga bisa menyeret beberapa file atau satu folder ke halaman Ringkasan. Pemrosesan berlangsung di komputer ini. Hasil analisis tidak mengubah file sumber atau transaksi di database.
 
@@ -10,6 +10,8 @@ Masuk sebagai Admin dan pilih **Ringkasan → Analisis AI**. Kamu juga bisa meny
 4. Klik **Ekspor CSV** untuk menyimpan semua baris sesuai pencarian di tampilan aktif. Pilihan **Pilih file** atau **Pilih folder** memulai analisis baru. Gunakan **Tambah file** untuk menggabungkan sumber.
 
 ## Membuka data yang sudah diunggah
+
+Setelah pengolahan selesai, tutup jendela analisis untuk melihat ringkasan otomatis. Di dasbor admin, pilih **Sumber ringkasan** untuk melihat unggahan lain atau kembali ke **Data operasional**. Periode 4, 12 atau 52 pekan mengikuti tanggal terakhir penjualan dalam unggahan. Pekan terakhir yang belum lengkap ditandai bintang. Bila unggahan hanya berisi stok atau pembelian, dasbor menampilkan ringkasan inventaris. Pilih **Lihat detail** untuk menelusuri angka pada sumber yang sama.
 
 Setelah berhasil membaca data, aplikasi menyimpan file yang terpakai dan hasilnya secara lokal. Buka kembali **Analisis AI** atau **Detail DBF** untuk melihat hasil terakhir. Pilih tanggal dan nama sumber di **Riwayat unggahan** untuk melihat hasil sebelumnya. **Tambah file** tetap bisa digunakan meski file terdahulu sudah dipindahkan. Jika file asli diedit, pilih kembali file tersebut untuk memperbarui analisis.
 

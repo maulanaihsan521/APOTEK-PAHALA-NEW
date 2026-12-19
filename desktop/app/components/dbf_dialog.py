@@ -2,7 +2,7 @@
 import csv
 from pathlib import Path
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt,Signal
 from PySide6.QtWidgets import (QDialog,QLabel,QVBoxLayout,QHBoxLayout,QComboBox,QLineEdit,
                                QFileDialog,QHeaderView)
 from app.core.async_worker import AsyncRunner
@@ -20,6 +20,7 @@ def safe(value):
 
 
 class FolderDialog(QDialog):
+    entry_ready = Signal(int)
     def __init__(self,parent=None):
         super().__init__(parent)
         self.setWindowTitle("Apotek Pahala · Olah folder DBF")
@@ -123,6 +124,7 @@ class FolderDialog(QDialog):
         def ok(result):
             data,key=result
             self.history.reload(key)
+            if key:self.entry_ready.emit(key)
             self.data=data
             c=data["counts"]
             rows=data["items"]

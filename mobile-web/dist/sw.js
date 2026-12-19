@@ -1,7 +1,7 @@
 /* Service worker: cache shell untuk offline, tapi selalu utamakan jaringan
    agar pembaruan aplikasi langsung terlihat. Response API tidak pernah
    disimpan. */
-const CACHE = 'apotek-pahala-shell-v2'
+const CACHE = 'apotek-pahala-shell-v3'
 const SHELL = ['/', '/index.html', '/manifest.webmanifest', '/logo.svg', '/icon-192.png', '/icon-512.png']
 
 self.addEventListener('install', (event) => {

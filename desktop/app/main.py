@@ -193,7 +193,7 @@ class AppShell(QWidget):
             return
         start = format_date(period.get("start")) if period.get("start") else ""
         end = format_date(period.get("end")) if period.get("end") else ""
-        text = f"{start} – {end}" if start and end else f"{self.dashboard.weeks} minggu terakhir"
+        text = f"{start} – {end}" if start and end else period.get("label") or f"{self.dashboard.weeks} minggu terakhir"
         if self.stack.currentWidget() is self.dashboard:
             self.topbar.set_period(text)
 

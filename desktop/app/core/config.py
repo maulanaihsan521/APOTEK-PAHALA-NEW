@@ -9,7 +9,7 @@ from PySide6.QtCore import QSettings, QStandardPaths
 APP_NAME = "Apotek Pahala"
 PROFILE_LABEL = " · Uji lokal" if os.getenv("APOTEK_REVIEW") == "1" else ""
 APP_SUBTITLE = "Pharmacy Intelligence" + PROFILE_LABEL
-APP_VERSION = "1.6.0"
+APP_VERSION = "1.7.1"
 APP_YEAR = "2026"
 DEVELOPER = "Tim Capstone Design — Sistem Informasi, Universitas Telkom"
 
@@ -119,6 +119,15 @@ class Preferences:
     @window_state.setter
     def window_state(self, value: bytes) -> None:
         self._settings.setValue("window/state", value)
+
+    @property
+    def dashboard_source(self) -> str:
+        return str(self._settings.value("dashboard/source",""))
+
+    @dashboard_source.setter
+    def dashboard_source(self, value: str) -> None:
+        self._settings.setValue("dashboard/source",value)
+        self.sync()
 
     def sync(self) -> None:
         self._settings.sync()

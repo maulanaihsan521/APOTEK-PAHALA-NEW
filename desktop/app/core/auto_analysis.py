@@ -24,7 +24,8 @@ ALIASES = {
     "unit":"satuan unit blsatuan trsatuan",
     "kind":"jenis jenistransaksi trstat tipetransaksi transactiontype type",
     "id":"transactionid idtransaksi notransaksi",
-    "price":"harga hargajual price unitprice",
+    "price":"harga hargajual price unitprice hargasatuan",
+    "value":"totalprice totalharga totalpenjualan jumlahharga nilaitransaksi trjuml",
 }
 KEYS = {a:k for k,values in ALIASES.items() for a in values.split()}
 
@@ -92,6 +93,7 @@ def layout(rows, label):
 class Analysis:
     def __init__(self):
         self.groups = defaultdict(lambda:defaultdict(Counter))
+        self.money = defaultdict(lambda:defaultdict(dict))
         self.last = {}
         self.coverage = defaultdict(set)
         self.names = {}
@@ -107,9 +109,12 @@ class Analysis:
         self.files.append((label,kind,valid,bad,duplicates))
         self.counts[kind] += 1
 
-    def sale(self,kind,when,code,name,qty,unit):
+    def sale(self,kind,when,code,name,qty,unit,value=None):
         monday = when - timedelta(days=when.weekday())
         self.groups[kind][code][monday] += qty
+        amounts = self.money[kind][code]
+        old = amounts.get(monday,0)
+        amounts[monday] = None if old is None or value is None else old+value
         self.last[kind] = max(self.last.get(kind,when),when)
         self.coverage[kind].add(monday)
         if name:
@@ -124,6 +129,7 @@ class Analysis:
         blank = slice(0,0)
         name = fields.get("TR_DESC",blank)
         unit = fields.get("TR_SATUAN",blank)
+        total = fields.get("TR_JUML",blank)
         for row in records:
             stat = row[fields["TR_STAT"]].strip().upper()
             try:
@@ -143,8 +149,12 @@ class Analysis:
                 duplicates += 1
                 continue
             self.seen.add(key)
+            try:
+                value = abs(number(row[total].decode("ascii"))) * (1 if stat==b"TR" else -1)
+            except (ValueError,OverflowError):
+                value = None
             self.sale("Kasir",when,code,row[name].strip().decode("cp1252","replace"),
-                      qty if stat==b"TR" else -qty,row[unit].strip().decode("cp1252","replace"))
+                      qty if stat==b"TR" else -qty,row[unit].strip().decode("cp1252","replace"),value)
             valid += 1
         self.report(label,"Kasir",valid,bad,duplicates)
 
@@ -195,7 +205,12 @@ class Analysis:
                             duplicates += 1
                             continue
                         self.seen.add(key)
-                    self.sale(kind,when,code,name,qty,unit)
+                    try:
+                        value = (abs(number(field("value"))) * (-1 if qty<0 else 1)
+                                 if field("value") else qty*number(field("price")))
+                    except (ValueError,OverflowError):
+                        value = None
+                    self.sale(kind,when,code,name,qty,unit,value)
                 if name:
                     self.names.setdefault(code,name)
                 valid += 1
@@ -216,6 +231,7 @@ class Analysis:
                     continue
                 for day in additions:
                     base[day] = extra[day]
+                    self.money[high][code][day] = self.money[low][code].get(day)
                 self.units[high,code].update(self.units[low,code])
                 self.coverage[high].update(additions)
                 latest = min(self.last[low],max(additions)+timedelta(days=6))
@@ -223,9 +239,13 @@ class Analysis:
                     latest = max(additions)+timedelta(days=6)
                 self.last[high] = max(self.last[high],latest)
 
-    def finish(self,update):
+    def finish(self,update,summary_only=False):
         self.seen.clear()
         self.combine()
+        from app.core.upload_dashboard import aggregate
+        totals = aggregate(self)
+        if summary_only:
+            return totals
         update("Menyusun riwayat mingguan dan menguji model prediksi…")
         selected = {}
         results = {}
@@ -270,7 +290,7 @@ class Analysis:
                               net=sum(self.groups[kind][code].values()) if kind and len(units)<=1 else None,
                               **results.get(code,{"reason":"Tanpa penjualan"})))
         items.sort(key=lambda r:("pred" not in r,r["code"] not in FOCUS,-sum(r.get("pred",[])),r["code"]))
-        return dict(items=items,files=self.files,counts=self.counts,last=self.last)
+        return dict(items=items,files=self.files,counts=self.counts,last=self.last,overview=totals)
 
 
 def forecast(series,start,partial=False):
@@ -307,7 +327,7 @@ def forecast(series,start,partial=False):
                       history=len(series[code])) for i,code in enumerate(codes)}
 
 
-def analyze(paths,update=lambda message:None,remember=None,archived=()):
+def analyze(paths,update=lambda message:None,remember=None,archived=(),summary_only=False):
     state = Analysis()
     for label,raw in sources(paths,state.report,update,archived):
         before = len(state.files)
@@ -328,4 +348,4 @@ def analyze(paths,update=lambda message:None,remember=None,archived=()):
             state.report(label,"Gagal dibaca · "+type(exc).__name__)
         if remember and any(row[2] for row in state.files[before:]):
             remember(label,raw)
-    return state.finish(update)
+    return state.finish(update,summary_only)

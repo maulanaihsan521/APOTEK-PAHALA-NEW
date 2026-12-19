@@ -6,6 +6,7 @@ from typing import Any
 from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
+    QComboBox,
     QDialog,
     QFrame,
     QGridLayout,
@@ -34,6 +35,7 @@ from app.components.widgets import (
     refresh_style,
 )
 from app.core.async_worker import AsyncRunner
+from app.core.config import PREFS
 from app.core.icons import icon
 from app.core.theme import theme
 from app.core.utils import compact_rupiah, format_date, format_datetime, number, percent, relative_time, past_period
@@ -165,7 +167,7 @@ class DashboardPage(PageBase):
         self.body.addWidget(self.notice)
 
         self.next_route = "sales"
-        self.next_action = link_button("Buka penjualan  →", lambda: self.navigate.emit(self.next_route))
+        self.next_action = link_button("Buka penjualan  →", lambda: self.open_auto() if self._data.get('upload') else self.navigate.emit(self.next_route))
         self.freshness = InlineBanner("", "warning", self.next_action)
         self.freshness.hide()
         self.body.addWidget(self.freshness)
@@ -174,6 +176,17 @@ class DashboardPage(PageBase):
         quick.setSpacing(7)
         self.can_upload = user.get("role")=="admin"
         if self.can_upload:
+            self.source_row = QWidget()
+            source_layout = QHBoxLayout(self.source_row)
+            source_layout.setContentsMargins(0,0,0,0)
+            source_layout.addWidget(QLabel("Sumber ringkasan"))
+            self.source = QComboBox()
+            self.source.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+            self.source.setMinimumContentsLength(16)
+            self.source.activated.connect(lambda _:self._switch(self.source.currentData()))
+            source_layout.addWidget(self.source,1)
+            self.source_row.hide()
+            self.body.addWidget(self.source_row)
             self.setAcceptDrops(True)
             self.auto_button = ThemedButton("Analisis AI","primary","chart-column",compact=True)
             self.auto_button.clicked.connect(lambda:self.open_auto())
@@ -280,7 +293,7 @@ class DashboardPage(PageBase):
         self.prediction_total.setObjectName("MutedSmall")
         footer_row.addWidget(self.prediction_total)
         footer_row.addStretch(1)
-        footer_row.addWidget(link_button("Lihat detail  →", lambda: self.navigate.emit("prediction")))
+        footer_row.addWidget(link_button("Lihat detail  →", lambda: self._detail("prediction")))
         self.prediction_card.body.addLayout(footer_row)
         middle.addWidget(self.prediction_card, 2)
         self.body.addLayout(middle)
@@ -288,7 +301,7 @@ class DashboardPage(PageBase):
         bottom = QHBoxLayout()
         bottom.setSpacing(14)
         self.top_card = Card(padding=17, spacing=8)
-        top_action = link_button("Lihat semua  →", lambda: self.navigate.emit("sales"))
+        top_action = link_button("Lihat semua  →", lambda: self._detail("sales"))
         self.top_card.body.addWidget(
             SectionHeader(
                 "Obat dengan Permintaan Tertinggi",
@@ -307,14 +320,13 @@ class DashboardPage(PageBase):
         bottom.addWidget(self.top_card, 3)
 
         self.stock_card = Card(padding=17, spacing=8)
-        self.stock_card.body.addWidget(
-            SectionHeader(
+        self.stock_header = SectionHeader(
                 "Status Persediaan",
                 "Ringkasan status stok seluruh obat aktif.",
                 "boxes",
-                link_button("Lihat Detail  →", lambda: self.navigate.emit("stock")),
+                link_button("Lihat Detail  →", lambda: self._detail("stock")),
             )
-        )
+        self.stock_card.body.addWidget(self.stock_header)
         self.stock_bars = MiniBars()
         self.stock_bars.setMinimumHeight(126)
         self.stock_card.body.addWidget(self.stock_bars)
@@ -348,10 +360,24 @@ class DashboardPage(PageBase):
         theme.changed.connect(self._refresh_footer_text)
         theme.changed.connect(self._restyle_insight)
 
+    def _switch(self,source):
+        if self.can_upload and source:
+            PREFS.dashboard_source=source
+            self.load()
+
+    def _detail(self,route):
+        upload=self._data.get("upload")
+        if not upload:
+            self.navigate.emit(route)
+        elif upload["kind"]=="dbf":
+            self.open_dbf()
+        else:
+            self.open_auto(mode=0 if route=="prediction" else 1)
+
     def open_upload(self, path=None):
         if not self.can_upload:return
         from app.components.dialogs import ImportWizardDialog
-        dialog=ImportWizardDialog(self.api,None,self,on_done=self.load)
+        dialog=ImportWizardDialog(self.api,None,self,on_done=lambda:self._switch("active"))
         if path:dialog.use_file(path)
         dialog.exec()
         dialog.deleteLater()
@@ -360,15 +386,22 @@ class DashboardPage(PageBase):
         if not self.can_upload:return
         from app.components.dbf_dialog import FolderDialog
         dialog=FolderDialog(self)
+        dialog.entry_ready.connect(lambda key:self._switch(f"dbf:{key}"))
         if folder:dialog.load(folder)
+        elif self._data.get("upload",{}).get("kind")=="dbf":
+            dialog.load(None,self._data["upload"]["id"])
         dialog.exec()
         dialog.deleteLater()
 
-    def open_auto(self,paths=()):
+    def open_auto(self,paths=(),mode=None):
         if not self.can_upload:return
         from app.components.auto_dialog import AutoDialog
         dialog=AutoDialog(self)
+        dialog.entry_ready.connect(lambda key:self._switch(f"ai:{key}"))
+        dialog.initial_mode=mode
         if paths:dialog.load(paths)
+        elif self._data.get("upload",{}).get("kind")=="ai":
+            dialog.load([],restore_key=self._data["upload"]["id"])
         dialog.exec()
         dialog.deleteLater()
 
@@ -403,10 +436,37 @@ class DashboardPage(PageBase):
     def load(self) -> None:
         self._serial += 1
         serial = self._serial
+        length = self.weeks
+        source = PREFS.dashboard_source if self.can_upload else "active"
         self.notice.show_message("Memuat ringkasan apotek...", "info")
+        def read():
+            choices = []
+            if self.can_upload:
+                from app.core.archive import dashboard,history
+                for kind,label in (("ai","Analisis AI"),("dbf","Detail DBF")):
+                    for key,saved,title,count in history(kind):
+                        choices.append((saved,f"{kind}:{key}",f"{label}  ·  {title}  ·  {number(count)} barang  ·  {format_date(saved[:10])}"))
+                choices.sort(reverse=True)
+                if choices and source!="active":
+                    chosen=next((item for item in choices if item[1]==source),choices[0])
+                    kind,key = chosen[1].split(":")
+                    return dashboard(kind,int(key),length),choices,chosen[1]
+            return self.api.get("/dashboard/overview",params={"weeks":length},timeout=45),choices,"active"
+
+        def done(result):
+            if serial!=self._serial:return
+            data,choices,selected=result
+            if self.can_upload:
+                self.source.clear()
+                self.source.addItem("Data operasional", "active")
+                for _,key,title in choices:
+                    self.source.addItem(title,key)
+                    self.source.setItemData(self.source.count()-1,title,Qt.ItemDataRole.ToolTipRole)
+                self.source.setCurrentIndex(self.source.findData(selected))
+                self.source_row.setVisible(bool(choices))
+            self._apply(data,serial)
         self.runner.submit(
-            lambda: self.api.get("/dashboard/overview", params={"weeks": self.weeks}, timeout=45),
-            lambda data: self._apply(data, serial),
+            read,done,
             lambda message, status: self._failed(message, status, serial),
         )
 
@@ -420,6 +480,17 @@ class DashboardPage(PageBase):
             return
         self.freshness.hide()
         self._data = data
+        upload = data.get("upload")
+        sales_visible = not upload or bool(data.get("trend"))
+        for section in (self.chart_card,self.prediction_card,self.top_card):
+            section.setVisible(sales_visible)
+        self.activity_card.setVisible(not upload)
+        self.kpi_revenue.title.setText("Nilai penjualan" if upload else "Nilai Permintaan")
+        self.kpi_demand.title.setText("Penjualan bersih" if upload else "Total Permintaan")
+        self.kpi_priority.title.setText("Barang terdata" if upload else "Obat Prioritas")
+        self.kpi_priority.icon_box.set_icon("boxes" if upload else "triangle-alert")
+        self.kpi_mape.title.setText("Barang diprediksi" if upload else "Akurasi Indikatif")
+        self.stock_header.subtitle.setText("Opname terakhir per barang." if upload else "Ringkasan status stok seluruh obat aktif.")
         self.next_route = "sales"
         self.next_action.setText("Buka penjualan  →")
         self.notice.clear()
@@ -430,12 +501,12 @@ class DashboardPage(PageBase):
         range_hint = f"{start_label} – {end_label}"
         self.kpi_revenue.set_value(
             compact_rupiah(kpis.get("revenue", 0)),
-            "vs periode lalu",
+            ("Harga tidak lengkap" if kpis.get("revenue") is None else "Setelah retur") if upload else "vs periode lalu",
             kpis.get("revenue_delta"),
         )
         self.kpi_demand.set_value(
             f"{number(kpis.get('demand', 0))} unit",
-            "vs periode lalu",
+            "Periode terpilih" if upload else "vs periode lalu",
             kpis.get("demand_delta"),
         )
         self.kpi_priority.set_value(
@@ -451,8 +522,20 @@ class DashboardPage(PageBase):
             f"{kpis.get('wape_medicine_count', 0)} {group}. Angka indikatif, bukan jaminan."
         )
         trend = data.get("trend", {})
+        if upload:
+            self.kpi_priority.set_value(number(upload["count"]),"Dalam unggahan")
+            self.kpi_mape.set_value(number(upload["forecasts"]),"Prakiraan 4 pekan")
+            self.kpi_mape.setToolTip("Jumlah barang dengan riwayat penjualan yang cukup untuk diprediksi.")
+            if not sales_visible:
+                stock = data["stock"]
+                self.kpi_revenue.title.setText("Barang dibeli")
+                self.kpi_revenue.set_value(number(upload["purchased"]),"Dengan faktur")
+                self.kpi_demand.title.setText("Ada stok")
+                self.kpi_demand.set_value(number(stock["positive"]),"Barang dengan stok positif")
+                self.kpi_mape.title.setText("Belum diopname")
+                self.kpi_mape.set_value(number(stock["missing"]),"Tanpa catatan fisik")
         partial = any(label.endswith("*") for label in trend.get("labels", []))
-        self.trend_header.subtitle.setText("* Pekan parsial, tanpa pembanding." if partial else "Aktual dan prediksi uji.")
+        self.trend_header.subtitle.setText("* Pekan parsial." if partial else "Penjualan bersih per pekan." if upload else "Aktual dan prediksi uji.")
         self.chart.set_data(
             [format_date(day, with_year=False) + ("*" if label.endswith("*") else "")
              for day, label in zip([max(day, period.get("start") or day) for day in trend.get("weeks", [])],
@@ -462,13 +545,22 @@ class DashboardPage(PageBase):
         )
         summary = data.get("prediction_summary", {})
         weeks = summary.get("weeks", [])
-        totals = [int(item.get("value", 0)) for item in weeks]
+        totals = [item.get("value", 0) for item in weeks]
         first, last = summary.get("start"), summary.get("end")
         expired = past_period(last)
         self.forecast_header.subtitle.setText(
             f"{format_date(first)} – {format_date(last)}" if first and last else "Periode belum tersedia"
         )
-        if expired:
+        if upload:
+            if not sales_visible:
+                self.next_action.setText("Analisis AI  →")
+                self.freshness.set_message("Unggahan ini belum memuat penjualan. Gunakan Analisis AI untuk menggabungkan arsip kasir.","info")
+                self.freshness.show()
+            elif expired:
+                self.next_action.setText("Lihat unggahan  →")
+                self.freshness.set_message(f"Data historis sampai {end_label}. Prakiraan ini merupakan simulasi untuk periode setelah arsip.","warning")
+                self.freshness.show()
+        elif expired:
             self.freshness.set_message(
                 f"Prakiraan berakhir {format_date(last)}. Perbarui penjualan dan latih ulang model sebelum pengadaan.",
                 "warning",
@@ -486,7 +578,7 @@ class DashboardPage(PageBase):
             if index < len(weeks):
                 day = weeks[index].get("date")
                 label.setText(format_date(day, with_year=False) if day else weeks[index].get("label", "—"))
-                value.setText(f"{number(totals[index])} {self.unit_label}")
+                value.setText(f"{number(totals[index],2 if upload else 0)} {self.unit_label}")
                 label.show()
                 value.show()
             else:
@@ -494,13 +586,17 @@ class DashboardPage(PageBase):
                 value.hide()
         total = summary.get("total", sum(totals))
         self.prediction_total.setText(
-            f"Total {number(total)} unit" if weeks else "Total belum tersedia"
+            f"Total {number(total,2 if upload else 0)} unit" if weeks else "Total belum tersedia"
         )
         insight = summary.get("insight", "Belum ada insight prediksi.")
         level = summary.get("insight_level", "info")
         count = summary.get("medicine_count", 0)
         active = summary.get("active_count", count)
-        if weeks and count < active:
+        if upload:
+            insight=(f"{number(count)} barang memiliki prediksi untuk periode ini." if weeks else
+                     "Riwayat penjualan belum cukup untuk prediksi empat pekan.")
+            level="info"
+        elif weeks and count < active:
             insight, level = f"Prakiraan hanya mencakup {count} dari {active} obat aktif.", "warning"
         self._set_insight(insight, level)
 
@@ -509,6 +605,8 @@ class DashboardPage(PageBase):
         self._render_stock(data.get("stock", {}), "Stok tercatat")
         self._render_activities(data.get("activities", []))
         self._refresh_footer_text()
+        if not sales_visible:
+            period={"label":"Stok unggahan"}
         self._period = period
         self.period_changed.emit(period)
 
@@ -571,6 +669,16 @@ class DashboardPage(PageBase):
 
     def _render_stock(self, stock: dict, hint: str) -> None:
         tokens = theme.tokens
+        if self._data.get("upload"):
+            total = stock["total"]
+            self.stock_bars.set_rows([
+                (label,stock[key],100*stock[key]/max(total,1),tokens[color])
+                for label,key,color in (("Tersedia","positive","success"),("Habis / minus","empty","danger"),
+                                         ("Tanpa data","missing","warning"))])
+            self.stock_total.setText(f"{number(total)} barang")
+            self.stock_period.setText("S.d. "+format_date(stock["as_of"]) if stock["as_of"] else "Tanggal tidak tersedia")
+            self.stock_period.show()
+            return
         self.stock_bars.set_rows(
             [
                 ("Aman", stock.get("aman", 0), stock.get("percent_aman", 0), tokens["success"]),

@@ -58,6 +58,37 @@ def restore(kind,key):
     raise ValueError("Riwayat tidak ditemukan. Pilih unggahan lain.")
 
 
+def _members(db,key):
+    for name,raw in db.execute(
+            "SELECT m.name,s.raw FROM members m JOIN sources s ON m.digest=s.digest "
+            "WHERE m.entry=? ORDER BY m.rowid",(key,)):
+        yield name,zlib.decompress(raw)
+
+
+def dashboard(kind,key,weeks):
+    from app.core.upload_dashboard import overview
+    with closing(sqlite3.connect(archive_path(),timeout=8)) as db:
+        row = db.execute("SELECT saved,title,result FROM history WHERE id=? AND kind=?",
+                         (key,kind)).fetchone()
+        if not row:
+            raise ValueError("Unggahan tidak ditemukan. Pilih sumber lain.")
+        saved,title,content = row
+        data = json.loads(zlib.decompress(content),object_hook=decode)
+        if kind=="ai" and "overview" not in data:
+            # Versi 1.6 menyimpan jumlah sepanjang riwayat, tanpa tren per pekan.
+            db.execute("CREATE TABLE IF NOT EXISTS dashboard_cache(entry INTEGER PRIMARY KEY,saved TEXT,result TEXT)")
+            cached = db.execute("SELECT result FROM dashboard_cache WHERE entry=? AND saved=?",
+                                (key,saved)).fetchone()
+            if cached:
+                data["overview"] = json.loads(cached[0])
+            else:
+                data["overview"] = analyze([],archived=_members(db,key),summary_only=True)
+                with db:
+                    db.execute("INSERT OR REPLACE INTO dashboard_cache VALUES(?,?,?)",
+                               (key,saved,json.dumps(data["overview"],allow_nan=False)))
+    return overview(data,kind,key,title,weeks)
+
+
 def _open():
     path = archive_path()
     path.parent.mkdir(parents=True,exist_ok=True)
@@ -92,19 +123,13 @@ def process(kind,paths,update=lambda _:None,previous=None):
                 existing.add(digest)
             members.append((label,digest))
 
-        def archived():
-            for name,raw in db.execute(
-                    "SELECT m.name,s.raw FROM members m JOIN sources s ON m.digest=s.digest "
-                    "WHERE m.entry=? ORDER BY m.rowid",(previous,)):
-                yield name,zlib.decompress(raw)
-
         if previous is not None:
             old = db.execute("SELECT title FROM history WHERE id=? AND kind='ai'",(previous,)).fetchone()
             if not old or kind!="ai":
                 raise ValueError("Unggahan sebelumnya tidak tersedia.")
             title = (old[0]+" + "+title)[:200]
         if kind=="ai":
-            data = analyze(paths,update,remember,archived() if previous else ())
+            data = analyze(paths,update,remember,_members(db,previous) if previous else ())
         elif kind=="dbf":
             data = scan(paths[0],remember)
         else:

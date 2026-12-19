@@ -31,6 +31,7 @@ NOTES = [
 
 class AutoDialog(QDialog):
     progress = Signal(str)
+    entry_ready = Signal(int)
 
     def __init__(self,parent=None):
         super().__init__(parent)
@@ -211,6 +212,8 @@ class AutoDialog(QDialog):
     def ready(self,result):
         data,self.entry = result
         self.history.reload(self.entry)
+        if self.entry:
+            self.entry_ready.emit(self.entry)
         if not self.entry:
             self.history.status.setText("Tidak ada data untuk disimpan")
         self.data = data
@@ -237,6 +240,9 @@ class AutoDialog(QDialog):
             msg = "Tidak ada data yang cocok. Pilih DBF pendamping NTX atau tabel dengan tanggal, kode atau nama barang, dan jumlah terjual."
         self.info.set_message(msg,tone)
         self.mode.setCurrentIndex(0 if preds else 1 if items else 2)
+        if getattr(self,"initial_mode",None) is not None:
+            self.mode.setCurrentIndex(self.initial_mode)
+            self.initial_mode=None
         self.refresh()
 
     def refresh(self,*_):
