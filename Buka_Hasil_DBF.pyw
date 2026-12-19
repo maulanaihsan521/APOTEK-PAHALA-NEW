@@ -18,7 +18,7 @@ app.setWindowIcon(QIcon(str(LOGO_PATH)))
 theme.apply(app,"light","normal")
 dialog=FolderDialog()
 source=here.parent/"Paket_Full_Size_Capstone_Apotek_Pahala"/"CAPSTON PITON"/"DATA APOTEK PAHALA"
-if source.is_dir():
+if source.is_dir() and not dialog.history.select.count():
     dialog.load(source)
     dialog.mode.setCurrentIndex(1)
 dialog.show()

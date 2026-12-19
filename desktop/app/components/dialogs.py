@@ -456,8 +456,12 @@ class ImportWizardDialog(QDialog):
         picker.addWidget(download, 0, Qt.AlignmentFlag.AlignBottom)
         layout.addLayout(picker)
 
+        self.auto_save = QCheckBox("Simpan otomatis baris valid setelah unggah")
+        self.auto_save.setChecked(True)
+        self.auto_save.setToolTip("Matikan untuk meninjau pemetaan sebelum menyimpan.")
+        layout.addWidget(self.auto_save)
         self.banner = InlineBanner(
-            "Seret satu file ke sini atau klik Pilih File. Data baru disimpan setelah konfirmasi.",
+            "Pilih atau seret satu file. Baris tidak valid dan duplikat akan dilewati.",
             "info",
         )
         layout.addWidget(self.banner)
@@ -478,6 +482,9 @@ class ImportWizardDialog(QDialog):
         layout.addWidget(self.result)
 
         footer = QHBoxLayout()
+        self.history_button = ThemedButton("Riwayat impor", "outline")
+        self.history_button.clicked.connect(self._show_history)
+        footer.addWidget(self.history_button)
         footer.addStretch(1)
         self.cancel = ThemedButton("Batal", "outline")
         self.cancel.clicked.connect(self.reject)
@@ -490,6 +497,43 @@ class ImportWizardDialog(QDialog):
         layout.addLayout(footer)
         self._mapping_widgets: dict[str, QComboBox] = {}
         self._runner = AsyncRunner(self)
+
+    def _show_history(self):
+        if self.busy:return
+        self.history_button.setEnabled(False)
+        self.history_button.setText("Memuat…")
+        def finished():
+            self.history_button.setText("Riwayat impor")
+            self.history_button.setEnabled(not self.busy)
+        self._runner.submit(lambda:self.api.get("/imports/history"),self._history_loaded,
+                            lambda msg,_:self.banner.set_message(msg,"danger"),finished)
+
+    def _history_loaded(self,rows):
+        if not self.isVisible():return
+        view = QDialog(self)
+        view.setWindowTitle("Riwayat impor")
+        view.resize(830,460)
+        body = QVBoxLayout(view)
+        message = QLabel("Memuat riwayat impor…")
+        message.setTextFormat(Qt.TextFormat.PlainText)
+        body.addWidget(message)
+        table = Table(["Tanggal","Berkas","Jenis","Tersimpan","Dilewati"])
+        for n,w in enumerate((156,250,140,108,96)):
+            table.setColumnWidth(n,w)
+        body.addWidget(table,1)
+        close = ThemedButton("Tutup","primary")
+        close.clicked.connect(view.accept)
+        body.addWidget(close,0,Qt.AlignmentFlag.AlignRight)
+        from datetime import datetime
+        message.setText("Hingga 30 impor terakhir di database aplikasi." if rows else "Belum ada riwayat impor.")
+        table.setRowCount(len(rows))
+        for i,r in enumerate(rows):
+            when = datetime.fromisoformat(r["created_at"]).strftime("%d/%m/%Y %H:%M")
+            for j,v in enumerate((when,r["file_name"],dict(self.TYPES).get(r["import_type"],r["import_type"]),
+                                  r["inserted_rows"],r["skipped_rows"])):
+                table.add_item(i,j,str(v))
+        view.exec()
+        view.deleteLater()
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
@@ -520,13 +564,15 @@ class ImportWizardDialog(QDialog):
         self.path=str(path)
         self.file_label.setTextFormat(Qt.TextFormat.PlainText)
         self.file_label.setText(Path(path).name)
-        self._load_preview()
+        self._load_preview(on_upload=True)
 
     def _kind_changed(self):
         if self.path and not self.busy and not self.saved:self._load_preview()
 
     def _lock(self,state):
         self.busy=state
+        self.auto_save.setEnabled(not state)
+        self.history_button.setEnabled(not state)
         self.type_combo.setEnabled(not state and not self.fixed_type)
         self.choose.setEnabled(not state)
         self.download.setEnabled(not state)
@@ -544,7 +590,7 @@ class ImportWizardDialog(QDialog):
             runner.submit(lambda:api.delete(path))
         super().reject()
 
-    def _load_preview(self,manual=None):
+    def _load_preview(self,manual=None,on_upload=False):
         import_type=self.type_combo.currentData()
         path=self.path
         fields={"import_type":import_type}
@@ -566,6 +612,13 @@ class ImportWizardDialog(QDialog):
             self._lock(False)
             self._render_preview()
             self.scroll.verticalScrollBar().setValue(0)
+            if on_upload and self.auto_save.isChecked() and not data["missing"] and data["valid_preview"]:
+                if data.get("autosave_safe",False):
+                    self._commit(automatic=True)
+                else:
+                    self.banner.set_message("Jenis transaksi atau kolom perlu diperiksa. Pilih jenis yang benar sebelum menyimpan.","warning")
+            elif not data["missing"] and data["duplicates"] and not data["valid_preview"]:
+                self.banner.set_message("Tidak ada data baru. Periksa jumlah duplikat dan baris yang perlu koreksi.","info")
         def bad(message,status):
             self._lock(False)
             self.banner.set_message(message,"danger")
@@ -613,7 +666,7 @@ class ImportWizardDialog(QDialog):
         for label, value in (
             ("Duplikat / sama", str(preview.get("duplicates",0))),
             ("Total baris", f"{rows:,}".replace(",", ".")),
-            ("Siap disimpan", str(valid)),
+            ("Baris valid baru", str(valid)),
             ("Perlu koreksi", str(preview.get("invalid",0))),
         ):
             block = QVBoxLayout()
@@ -630,7 +683,7 @@ class ImportWizardDialog(QDialog):
         mapping_title = QLabel("Pemetaan Kolom")
         mapping_title.setStyleSheet("font-size: 14px; font-weight: 800;")
         self.content_layout.addWidget(mapping_title)
-        hint = QLabel("Periksa pasangan kolom. Tanda * berarti wajib. Baris salah dan duplikat akan dilewati.")
+        hint = QLabel("Tanda * berarti wajib. Aplikasi melewati baris yang tidak valid atau duplikat.")
         hint.setObjectName("MutedSmall")
         self.content_layout.addWidget(hint)
         mapping_frame = QFrame()
@@ -695,8 +748,8 @@ class ImportWizardDialog(QDialog):
                 mapping[field] = value
         return mapping
 
-    def _commit(self) -> None:
-        if not self.preview:
+    def _commit(self,checked=False,*,automatic=False) -> None:
+        if not self.preview or self.busy or self.saved:
             return
         mapping = self._mapping_payload()
         missing = [field for field in self.preview.get("required", []) if not mapping.get(field)]
@@ -714,7 +767,7 @@ class ImportWizardDialog(QDialog):
             self._load_preview(mapping)
             return
         if not self.preview["valid_preview"]:return
-        if not ConfirmDialog.ask(
+        if not automatic and not ConfirmDialog.ask(
             self,
             "Simpan hasil pengolahan?",
             f"{self.preview['valid_preview']:,} baris siap disimpan. Periksa hasil karena data aplikasi akan berubah.".replace(",", "."),
@@ -727,6 +780,8 @@ class ImportWizardDialog(QDialog):
             "import_type": self.preview.get("import_type", ""),
             "mapping_json": json.dumps(mapping, ensure_ascii=False),
             "skip_duplicates": "true",
+            "automatic": "true" if automatic else "false",
+            "original_name": Path(self.path).name,
         }
         self._lock(True)
         self.banner.set_message("Menyimpan data…","info")
@@ -736,8 +791,8 @@ class ImportWizardDialog(QDialog):
 
         def ok(result: dict) -> None:
             self.result.setText(
-                f"Import selesai: {result.get('inserted', 0):,} baris masuk, "
-                f"{result.get('skipped', 0):,} baris dilewati. Kode batch: {result.get('batch_code', '-')}."
+                f"{result.get('inserted', 0):,} baris tersimpan  ·  "
+                f"{result.get('skipped', 0):,} baris dilewati  ·  {result.get('batch_code', '-')}"
                 .replace(",", ".")
             )
             self.result.setStyleSheet(
@@ -747,10 +802,16 @@ class ImportWizardDialog(QDialog):
             self.result.show()
             self.saved=True
             self.busy=False
+            self.history_button.setEnabled(True)
             self.scroll.setEnabled(True)
             for combo in self._mapping_widgets.values():combo.setEnabled(False)
             self.cancel.hide()
-            self.banner.set_message("Proses selesai. Data dapat dilihat di menu terkait.","success")
+            notice = "Tersimpan otomatis." if automatic else "Tersimpan."
+            if not result.get("inserted"):
+                notice = "Tidak ada baris baru yang disimpan."
+            if automatic and data["import_type"]=="inventory" and result.get("skipped"):
+                notice += " Stok lama atau tanpa tanggal tidak menimpa opname yang lebih baru."
+            self.banner.set_message(notice+" Data dapat dilihat di menu terkait.","success" if result.get("inserted") else "warning")
             self.commit.setEnabled(True)
             self.commit.setText("Selesai")
             try:

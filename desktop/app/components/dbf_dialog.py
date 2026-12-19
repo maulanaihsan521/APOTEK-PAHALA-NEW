@@ -6,7 +6,9 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QDialog,QLabel,QVBoxLayout,QHBoxLayout,QComboBox,QLineEdit,
                                QFileDialog,QHeaderView)
 from app.core.async_worker import AsyncRunner
-from app.core.dbf import scan, FOCUS, fmt
+from app.core.dbf import FOCUS, fmt
+from app.core.archive import process,restore
+from app.components.upload_history import UploadHistory
 from app.core.theme import theme
 from app.components.widgets import ThemedButton,Table,InlineBanner,fit_dialog_to_screen
 
@@ -39,7 +41,9 @@ class FolderDialog(QDialog):
         self.choose.clicked.connect(self.select)
         top.addWidget(self.choose)
         body.addLayout(top)
-        self.info=InlineBanner("Pilih DATA APOTEK PAHALA. File BL dan ST dibaca di komputer ini. Database tidak berubah.","info")
+        self.history=UploadHistory("dbf",lambda key:self.load(None,key))
+        body.addWidget(self.history)
+        self.info=InlineBanner("Pilih DATA APOTEK PAHALA. File BL dan ST serta hasilnya disimpan otomatis di riwayat lokal.","info")
         body.addWidget(self.info)
         self.summary=QLabel("Kode barang menjadi penghubung antara faktur dan stok opname.")
         self.summary.setStyleSheet("font-weight:600;font-size:14px;")
@@ -92,6 +96,8 @@ class FolderDialog(QDialog):
     def showEvent(self,event):
         super().showEvent(event)
         fit_dialog_to_screen(self)
+        if not self.busy and self.data is None:
+            self.history.latest()
 
     def reject(self):
         if not self.busy:
@@ -101,9 +107,11 @@ class FolderDialog(QDialog):
         folder=QFileDialog.getExistingDirectory(self,"Pilih DATA APOTEK PAHALA")
         if folder:self.load(folder)
 
-    def load(self,folder):
+    def load(self,folder,restore_key=None):
         if self.busy:return
         self.busy=True
+        self.history.setEnabled(False)
+        self.history.status.setText("Membuka riwayat…" if restore_key else "Memproses…")
         self.choose.setEnabled(False)
         self.data=None
         self.issues.setEnabled(False)
@@ -112,7 +120,9 @@ class FolderDialog(QDialog):
         self.apply_filter()
         self.summary.setText("Mengelompokkan barang berdasarkan kode…")
         self.info.set_message("Membaca file DBF lokal. Berkas asli tetap utuh.","info")
-        def ok(data):
+        def ok(result):
+            data,key=result
+            self.history.reload(key)
             self.data=data
             c=data["counts"]
             rows=data["items"]
@@ -121,15 +131,21 @@ class FolderDialog(QDialog):
             period=f"  ·  Faktur {min(dates):%d/%m/%Y} – {last:%d/%m/%Y}" if dates else ""
             self.info.set_message(f"{fmt(c['BL'])} file pembelian  ·  {fmt(c['ST'])} file opname{period}  ·  {data['bad']} baris dilewati  ·  {len(data['errors'])} file gagal","warning" if data['bad'] or data['errors'] else "success")
             self.issues.setEnabled(bool(data['bad'] or data['errors']))
-            self.setWindowTitle("Olah DBF  ·  "+Path(folder).name)
+            self.setWindowTitle("Olah DBF  ·  "+(Path(folder).name if folder else "Riwayat unggahan"))
             self.apply_filter()
         def failed(message,status):
+            self.history.reload(None)
+            self.history.status.setText("Gagal memuat atau menyimpan")
             self.summary.setText("Pilih folder lain untuk mencoba lagi.")
             self.info.set_message(message,"danger")
         def finished():
             self.busy=False
+            self.history.setEnabled(True)
             self.choose.setEnabled(True)
-        self.runner.submit(lambda:scan(folder),ok,failed,finished)
+        def run():
+            if restore_key:return restore("dbf",restore_key),restore_key
+            return process("dbf",[folder])
+        self.runner.submit(run,ok,failed,finished)
 
     def apply_filter(self,*_):
         needle=self.search.text().strip().casefold()

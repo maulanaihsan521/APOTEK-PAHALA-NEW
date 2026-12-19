@@ -18,7 +18,7 @@ def amount(v):
     return num
 
 
-def records(path, kind):
+def records(path, kind, remember=None):
     if path.stat().st_size > 32*1024*1024:
         raise ValueError("Berkas di atas 32 MB")
     raw = path.read_bytes()
@@ -39,12 +39,14 @@ def records(path, kind):
     if pos>length or not set(COLUMNS[kind]).issubset(offsets):
         raise ValueError("Kolom DBF tidak cocok")
     fields=[offsets[k] for k in COLUMNS[kind]]
+    if remember and count:
+        remember(str(path),raw)
     for start in range(header,header+count*length,length):
         if raw[start]!=42:
             yield tuple(raw[start+a:start+b].decode("cp1252","replace").strip() for a,b in fields)
 
 
-def scan(folder):
+def scan(folder,remember=None):
     base=Path(folder)
     files=sorted(p for p in base.iterdir() if p.is_file() and not p.is_symlink()
                  and re.fullmatch(r"(?:BL(?:\d{4}|\d{6})|ST\d{6})\.DBF",p.name,re.I))
@@ -62,7 +64,7 @@ def scan(folder):
             if kind=="ST":
                 stamp=path.stem[2:]
                 when=date(2000+int(stamp[4:]),int(stamp[2:4]),int(stamp[:2]))
-            for n,(code,name,*values) in enumerate(records(path,kind),1):
+            for n,(code,name,*values) in enumerate(records(path,kind,remember),1):
                 try:
                     if not code:
                         raise ValueError("Kode barang kosong")

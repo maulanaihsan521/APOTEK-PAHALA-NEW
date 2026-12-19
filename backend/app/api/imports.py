@@ -39,7 +39,7 @@ ALIASES = {
     "sale_date": ["sale_date", "tanggal transaksi", "week", "pekan", "tanggal", "tgl", "date", "tanggal penjualan"],
     "medicine_code": ["medicine_code", "kode obat", "kode", "code", "kode barang", "kode_obat"],
     "medicine_name": ["medicine_name", "nama obat", "nama", "name", "nama_obat"],
-    "quantity": ["quantity", "jumlah", "qty", "terjual", "kuantitas"],
+    "quantity": ["quantity", "jumlah", "qty", "terjual", "kuantitas", "jumlah terjual", "qty terjual"],
     "unit_price": ["unit_price", "harga satuan", "harga", "price", "harga_satuan"],
     "transaction_code": ["transaction_code", "id transaksi", "no transaksi", "kode transaksi", "transaction"],
     "weather_date": ["weather_date", "tanggal", "tgl", "date"],
@@ -418,16 +418,24 @@ def preview_import(
             raise HTTPException(422,"Berkas harus memuat 1 sampai 50.000 baris data.")
         columns=list(frame.columns)
         suggested=_suggest_mapping(columns)
+        options=["medicines","sales","weather","inventory"]
+        matches=[k for k in options if all(f in suggested for f in REQUIRED[k])]
+        ambiguous=import_type=="auto" and len(matches)>1
         if import_type=="auto":
-            options=["medicines","sales","weather","inventory"]
-            import_type=next((k for k in options if all(f in suggested for f in REQUIRED[k])),None)
+            import_type=next(iter(matches),None)
             if not import_type:
                 import_type=max(options,key=lambda k:sum(f in suggested for f in REQUIRED[k])/len(REQUIRED[k]))
         mapping=(_mapped(mapping_json,frame,import_type) if mapping_json else
                  {k:suggested[k] for k in FIELDS[import_type] if k in suggested})
         missing=[k for k in REQUIRED[import_type] if k not in mapping]
         result=_inspect(frame,import_type,mapping,db) if not missing else dict(valid_preview=0,error_preview=[],invalid=0,duplicates=0,summary="Lengkapi kolom wajib untuk mengolah data.")
-        result.update(file_token=token,file_name=file.filename,import_type=import_type,columns=columns,
+        # A quantity column alone cannot distinguish purchases or returns from sales.
+        uncertain_sales=import_type=="sales" and not mapping_json and (
+            re.search(r"pembelian|purchase|retur|opname|mutasi|stok|stock",file.filename or "",re.I)
+            or any(_slug(c) in {"jenis","jenis transaksi","tipe transaksi","status","tr stat","pembelian","retur"}
+                   for c in columns))
+        result.update(autosave_safe=not (ambiguous or uncertain_sales),
+            file_token=token,file_name=file.filename,import_type=import_type,columns=columns,
             mapping=mapping,required=REQUIRED[import_type],fields=FIELDS[import_type],missing=missing,
             total_rows=len(frame),sample_rows=frame.head(8).to_dict("records"))
         path.rename(UPLOAD_DIR/f"{token}-{admin.id}-{import_type}{ext}")
@@ -450,6 +458,8 @@ def commit_import(
     import_type: str = Form(...),
     mapping_json: str = Form(...),
     skip_duplicates: bool = Form(True),
+    automatic: bool = Form(False),
+    original_name: str = Form(""),
     user: User = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
@@ -531,6 +541,11 @@ def commit_import(
                 inventory = Inventory(medicine_id=medicine.id, system_stock=0, physical_stock=0)
                 db.add(inventory)
                 db.flush()
+            if automatic and inventory.last_opname_date and (
+                not clean["last_opname_date"] or clean["last_opname_date"] < inventory.last_opname_date
+            ):
+                skipped += 1
+                continue
             if skip_duplicates and inventory.system_stock == clean["system_stock"] and inventory.physical_stock == clean["physical_stock"] and (not clean["last_opname_date"] or inventory.last_opname_date == clean["last_opname_date"]):
                 skipped += 1
                 continue
@@ -558,7 +573,7 @@ def commit_import(
     batch = ImportBatch(
         batch_code=batch_code,
         import_type=import_type,
-        file_name=path.name,
+        file_name=Path(original_name.replace("\\","/")).name[:200] or path.name,
         total_rows=int(len(frame)),
         inserted_rows=inserted,
         skipped_rows=skipped,

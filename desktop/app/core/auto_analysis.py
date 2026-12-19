@@ -307,9 +307,10 @@ def forecast(series,start,partial=False):
                       history=len(series[code])) for i,code in enumerate(codes)}
 
 
-def analyze(paths,update=lambda message:None):
+def analyze(paths,update=lambda message:None,remember=None,archived=()):
     state = Analysis()
-    for label,raw in sources(paths,state.report,update):
+    for label,raw in sources(paths,state.report,update,archived):
+        before = len(state.files)
         try:
             path = Path(label)
             for title,rows in sheets(raw,path):
@@ -325,4 +326,6 @@ def analyze(paths,update=lambda message:None):
             raise
         except Exception as exc:
             state.report(label,"Gagal dibaca · "+type(exc).__name__)
+        if remember and any(row[2] for row in state.files[before:]):
+            remember(label,raw)
     return state.finish(update)

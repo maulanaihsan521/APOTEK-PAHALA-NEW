@@ -8,7 +8,8 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (QDialog,QLabel,QVBoxLayout,QHBoxLayout,QComboBox,QLineEdit,
                                QFileDialog,QHeaderView,QProgressBar)
 from app.core.async_worker import AsyncRunner
-from app.core.auto_analysis import analyze
+from app.core.archive import process,restore
+from app.components.upload_history import UploadHistory
 from app.core.dbf import fmt
 from app.core.theme import theme
 from app.components.dbf_dialog import safe
@@ -60,7 +61,10 @@ class AutoDialog(QDialog):
         for b in (self.choose,self.folder,self.add):
             top.addWidget(b)
         body.addLayout(top)
-        self.info = InlineBanner("Seret file atau folder ke sini. Analisis berjalan di komputer ini tanpa mengubah data asli atau database.","info")
+        self.entry = None
+        self.history = UploadHistory("ai",lambda key:self.load([],restore_key=key))
+        body.addWidget(self.history)
+        self.info = InlineBanner("Seret file atau folder ke sini. Sumber terbaca dan hasil otomatis disimpan di riwayat lokal. Stok aktif tetap terpisah.","info")
         self.info.text.setTextFormat(Qt.TextFormat.PlainText)
         body.addWidget(self.info)
         self.summary = QLabel("DBF, NTX dengan DBF, ZIP kasir, Excel, CSV, TSV, TXT dan JSON")
@@ -113,6 +117,8 @@ class AutoDialog(QDialog):
     def showEvent(self,event):
         super().showEvent(event)
         fit_dialog_to_screen(self)
+        if not self.busy and self.data is None:
+            self.history.latest()
 
     def reject(self):
         if self.busy:
@@ -135,16 +141,21 @@ class AutoDialog(QDialog):
     def select(self,append):
         paths,_ = QFileDialog.getOpenFileNames(self,"Pilih satu atau beberapa sumber","","Data apotek (*.zip *.dbf *.ntx *.001 *.002 *.101 *.xls *.xlsx *.xlsm *.csv *.tsv *.txt *.json *.jsonl);;Semua file (*)")
         if paths:
-            self.load((self.paths if append else [])+paths)
+            self.load(paths,append=append)
 
     def select_folder(self):
         folder = QFileDialog.getExistingDirectory(self,"Pilih folder data apotek")
         if folder:
             self.load([folder])
 
-    def load(self,paths):
-        if self.busy or not paths:
+    def load(self,paths,append=False,restore_key=None):
+        if self.busy or (not paths and not restore_key):
             return
+        previous = self.entry if append else None
+        self.entry = None
+        self.history.setEnabled(False)
+        self.history.select.setCurrentIndex(-1)
+        self.history.status.setText("Membuka riwayat…" if restore_key else "Memproses…")
         self.paths = list(dict.fromkeys(map(str,paths)))
         self.busy = True
         self.cancel.clear()
@@ -164,7 +175,15 @@ class AutoDialog(QDialog):
                 raise InterruptedError("Dibatalkan")
             self.progress.emit(message)
 
-        self.runner.submit(lambda:analyze(self.paths,update),self.ready,self.failed,self.end_load)
+        if restore_key:
+            self.summary.setText("Membuka hasil tersimpan…")
+            self.info.set_message("Membaca riwayat lokal tanpa mengunggah ulang.","info")
+
+        def run():
+            if restore_key:
+                return restore("ai",restore_key),restore_key
+            return process("ai",self.paths,update,previous)
+        self.runner.submit(run,self.ready,self.failed,self.end_load)
 
     def end_load(self):
         self.busy = False
@@ -172,21 +191,28 @@ class AutoDialog(QDialog):
         self.close_btn.setText("Tutup")
         for b in (self.choose,self.folder,self.add):
             b.setEnabled(True)
-        if self.cancel.is_set():
+        self.history.setEnabled(True)
+        self.add.setEnabled(bool(self.entry))
+        if self.cancel.is_set() and not self.entry:
             self.data = None
             self.refresh()
             self.setWindowTitle(TITLE)
             self.info.set_message("Analisis dibatalkan. Tidak ada perubahan pada data.","info")
             self.summary.setText("Pilih sumber untuk memulai lagi.")
+            self.history.reload(None)
 
     def failed(self,message,status):
+        self.history.reload(None)
+        self.history.status.setText("Gagal memuat atau menyimpan")
         self.setWindowTitle(TITLE)
         self.info.set_message(message[:230],"danger")
         self.summary.setText("Pilih file lain atau periksa format data.")
 
-    def ready(self,data):
-        if self.cancel.is_set():
-            return
+    def ready(self,result):
+        data,self.entry = result
+        self.history.reload(self.entry)
+        if not self.entry:
+            self.history.status.setText("Tidak ada data untuk disimpan")
         self.data = data
         items,files = data["items"],data["files"]
         preds = [r for r in items if "pred" in r]

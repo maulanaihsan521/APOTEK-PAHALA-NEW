@@ -1,4 +1,4 @@
-# Analisis AI di Apotek Pahala 1.4
+# Analisis AI di Apotek Pahala 1.6
 
 Masuk sebagai Admin dan pilih **Ringkasan → Analisis AI**. Kamu juga bisa menyeret beberapa file atau satu folder ke halaman Ringkasan. Pemrosesan berlangsung di komputer ini. Hasil analisis tidak mengubah file sumber atau transaksi di database.
 
@@ -9,7 +9,13 @@ Masuk sebagai Admin dan pilih **Ringkasan → Analisis AI**. Kamu juga bisa meny
 3. Buka **Prediksi 4 pekan** untuk mencari obat dan melihat jumlah per pekan. **Ringkasan barang** menampilkan data pendukung dan alasan jika prediksi belum tersedia. **Pemeriksaan file** memperlihatkan jenis sumber, baris terpakai, baris dilewati dan duplikat.
 4. Klik **Ekspor CSV** untuk menyimpan semua baris sesuai pencarian di tampilan aktif. Pilihan **Pilih file** atau **Pilih folder** memulai analisis baru. Gunakan **Tambah file** untuk menggabungkan sumber.
 
-Di folder proyek, klik dua kali `Buka_Analisis_AI.cmd` untuk mencoba kedua sumber tadi sekaligus. Pintasan ini memakai salinan aplikasi lokal di folder proyek dan mencari ZIP penjualan di Downloads.
+## Membuka data yang sudah diunggah
+
+Setelah berhasil membaca data, aplikasi menyimpan file yang terpakai dan hasilnya secara lokal. Buka kembali **Analisis AI** atau **Detail DBF** untuk melihat hasil terakhir. Pilih tanggal dan nama sumber di **Riwayat unggahan** untuk melihat hasil sebelumnya. **Tambah file** tetap bisa digunakan meski file terdahulu sudah dipindahkan. Jika file asli diedit, pilih kembali file tersebut untuk memperbarui analisis.
+
+Untuk mengubah transaksi aktif, gunakan **Ringkasan → Impor data**. Simpan otomatis aktif secara bawaan untuk baris yang lolos validasi dan jenis data yang jelas. File dengan kolom yang ambigu memerlukan pemeriksaan. **Riwayat impor** menampilkan jumlah baris tersimpan dan dilewati.
+
+Pintasan lokal `Buka_Analisis_AI.cmd` memakai riwayat mandiri. Saat belum ada riwayat, pintasan mencari ZIP penjualan di folder induk proyek atau Downloads. Gunakan aplikasi terpasang untuk melanjutkan riwayat milik profil Windows tersebut.
 
 ## Menyiapkan file baru
 

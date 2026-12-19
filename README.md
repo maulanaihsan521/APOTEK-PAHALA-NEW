@@ -1,4 +1,4 @@
-# Apotek Pahala Desktop 1.5.0
+# Apotek Pahala Desktop 1.6.0
 
 Aplikasi Windows untuk mengelola stok apotek dan memprediksi permintaan obat. Antarmuka desktop memakai PySide6, layanan lokal memakai FastAPI dan SQLite, dan model prediksi otomatis memakai Extra Trees.
 
@@ -28,7 +28,11 @@ Skrip pintasan `.cmd` membutuhkan runtime portabel di `work\app\runtime`. Gunaka
 
 ## Impor data dan arsip DBF
 
-Admin juga dapat membuka **Ringkasan → Impor data** untuk mengunggah CSV, XLS, atau XLSX dengan pratinjau pemetaan kolom sebelum disimpan. Batas unggah 15 MB dan 50.000 baris. Tombol **Ringkasan → Detail DBF** merangkum faktur pembelian dan stok opname dari folder arsip DBF per kode barang. Hasil analisis dan pratinjau tidak mengubah database sampai admin memilih menyimpan.
+**Ringkasan → Impor data** menyimpan otomatis baris valid dari CSV, XLS atau XLSX ke database operasional. Batas unggah 15 MB dan 50.000 baris. Impor master obat sebelum mengimpor transaksi atau stok yang memerlukan kode obat tersebut. Gunakan ID transaksi yang stabil untuk mencegah duplikasi. Jika jenis data ambigu, periksa pemetaan dan pilih **Simpan data**. Untuk selalu meninjau satu unggahan, matikan centang simpan otomatis sebelum memilih file. **Riwayat impor** menampilkan hingga 30 impor terakhir.
+
+**Analisis AI** dan **Detail DBF** menyimpan sumber terbaca beserta hasilnya ke riwayat lokal. Saat halaman dibuka kembali, aplikasi memuat hasil terbaru. Riwayat ini terpisah dari stok dan transaksi aktif. Gunakan **Tambah file** untuk melanjutkan analisis dari salinan internal.
+
+Riwayat versi terpasang berada di `%LOCALAPPDATA%\ApotekPahalaDesktop\Data\unggahan.sqlite3`. Berkas tersebut memuat data apotek. Saat memindahkan profil, tutup aplikasi dan sertakan berkas ini dalam cadangan terpisah dari database operasional. Pintasan mandiri memakai riwayat sendiri di folder `work`.
 
 ## Simulasi asumsi pengadaan
 

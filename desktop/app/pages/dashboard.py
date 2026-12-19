@@ -181,7 +181,7 @@ class DashboardPage(PageBase):
             quick.addWidget(self.auto_button)
             self.upload_button = ThemedButton("Impor data","outline","upload",compact=True)
             self.upload_button.clicked.connect(lambda:self.open_upload())
-            self.upload_button.setToolTip("Tinjau pemetaan Excel atau CSV sebelum menyimpan ke database")
+            self.upload_button.setToolTip("Unggah Excel atau CSV. Baris valid otomatis masuk ke database.")
             quick.addWidget(self.upload_button)
             self.dbf_button = ThemedButton("Detail DBF","outline","file-spreadsheet",compact=True)
             self.dbf_button.clicked.connect(lambda:self.open_dbf())

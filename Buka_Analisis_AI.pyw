@@ -18,13 +18,14 @@ app.setStyle("Fusion")
 app.setWindowIcon(QIcon(str(LOGO_PATH)))
 theme.apply(app,"light","normal")
 dialog = AutoDialog()
-if not paths:
+if not paths and not dialog.history.select.count():
+    sales = here.parent/"Data Penjualan Perhari.zip"
     sources = [
         here.parent/"Paket_Full_Size_Capstone_Apotek_Pahala"/"CAPSTON PITON"/"DATA APOTEK PAHALA",
-        Path.home()/"Downloads"/"Data Penjualan Perhari.zip",
+        sales if sales.is_file() else Path.home()/"Downloads"/"Data Penjualan Perhari.zip",
     ]
     paths = [p for p in sources if p.exists()]
-dialog.show()
 if paths:
     dialog.load(paths)
+dialog.show()
 sys.exit(app.exec())

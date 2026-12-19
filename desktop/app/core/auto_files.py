@@ -18,7 +18,7 @@ def candidate(p):
     return not p.name.startswith("~$") and (p.suffix.lower() in EXT or re.fullmatch(r"\.\d{3}", p.suffix))
 
 
-def sources(paths, report, update):
+def sources(paths, report, update, archived=()):
     """Baca setiap sumber satu kali, termasuk jika dipilih bersama foldernya."""
     files = {}
     for path in map(Path, paths):
@@ -66,6 +66,8 @@ def sources(paths, report, update):
         seen.add(key)
         yield label, raw
 
+    for label, raw in archived:
+        yield from read(label,len(raw),lambda:io.BytesIO(raw))
     for p in files:
         try:
             if is_zipfile(p):
