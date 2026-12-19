@@ -7,6 +7,7 @@ storage/uploads/
 storage/source_cache/
 backups/
 models/
+!backend/app/models/
 logs/
 *.log
 
