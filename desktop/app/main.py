@@ -139,6 +139,7 @@ class AppShell(QWidget):
         self.topbar.notifications_clicked.connect(self._open_notifications)
         self.topbar.user_menu_requested.connect(self._open_user_menu)
         self.dashboard.navigate.connect(self.navigate)
+        self.dashboard.monthly_requested.connect(self.open_monthly)
         self.dashboard.period_changed.connect(self._period_ready)
         self.topbar.set_period(f"{self.dashboard.weeks} minggu terakhir")
         self.topbar.set_page(*PAGE_META["dashboard"])
@@ -163,6 +164,8 @@ class AppShell(QWidget):
             self.pages[key] = page
             if key == "prediction":
                 page.navigate.connect(self.navigate)
+                if page.monthly is not None:
+                    page.monthly.installed.connect(self.dashboard.refresh_monthly)
             if key == "settings":
                 page.theme_changed.connect(self._theme_from_settings)
                 page.font_scale_changed.connect(self.font_scale_requested.emit)
@@ -171,6 +174,15 @@ class AppShell(QWidget):
                 page.server_changed.connect(self.server_changed.emit)
             self.stack.addWidget(page)
         return self.pages[key]
+
+    def open_monthly(self, path=""):
+        if self.user.get("role") != "admin":
+            return
+        page = self._page("prediction")
+        page.change_mode("monthly")
+        self.navigate("prediction")
+        if path:
+            page.monthly.import_file(path)
 
     def navigate(self, key: str) -> None:
         page = self._page(key)

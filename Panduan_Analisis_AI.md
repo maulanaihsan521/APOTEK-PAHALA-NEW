@@ -1,4 +1,6 @@
-# Analisis AI di Apotek Pahala 1.7
+# Analisis AI di Apotek Pahala 1.9.0
+
+Untuk paket final 2026, ikuti [panduan proyeksi bulanan](MODEL_BULANAN.md). Langkah di bawah ini menjelaskan analisis mingguan untuk arsip kasir.
 
 Masuk sebagai Admin dan pilih **Ringkasan → Analisis AI**. Kamu juga bisa menyeret beberapa file atau satu folder ke halaman Ringkasan. Pemrosesan berlangsung di komputer ini. Hasil analisis tidak mengubah file sumber atau transaksi di database.
 

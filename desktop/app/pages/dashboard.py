@@ -150,6 +150,7 @@ class PeriodDialog(QDialog):
 
 
 class DashboardPage(PageBase):
+    monthly_requested = Signal(str)
     navigate = Signal(str)
     period_changed = Signal(dict)
 
@@ -176,6 +177,11 @@ class DashboardPage(PageBase):
         quick.setSpacing(7)
         self.can_upload = user.get("role")=="admin"
         if self.can_upload:
+            action = link_button("Buka proyeksi  →", lambda: self.monthly_requested.emit(""))
+            self.monthly_summary = InlineBanner("", "info", action)
+            self.body.addWidget(self.monthly_summary)
+            self.monthly_stamp = None
+            self.refresh_monthly()
             self.source_row = QWidget()
             source_layout = QHBoxLayout(self.source_row)
             source_layout.setContentsMargins(0,0,0,0)
@@ -393,10 +399,35 @@ class DashboardPage(PageBase):
         dialog.exec()
         dialog.deleteLater()
 
+    def refresh_monthly(self):
+        if not self.can_upload:
+            return
+        from app.core import monthly
+        try:
+            stamp = monthly.location().stat().st_mtime_ns
+            if self.monthly_stamp == stamp:
+                return
+            result = monthly.load()
+            self.monthly_summary.set_message(
+                f"CatBoost · Jan–Des 2026   •   {number(len(result['products']))} produk   •   "
+                f"{number(result['total'])} unit diproyeksikan   •   terpisah dari transaksi aktif", "info")
+            self.monthly_stamp = stamp
+        except FileNotFoundError:
+            self.monthly_stamp = None
+            self.monthly_summary.set_message("Proyeksi bulanan 2026 · Buka paket model final untuk memulai.", "info")
+        except Exception:
+            self.monthly_summary.set_message("Buka ulang paket model untuk memulihkan proyeksi bulanan.", "warning")
+
     def open_auto(self,paths=(),mode=None):
         if not self.can_upload:return
+        if paths and len(paths) == 1:
+            from app.core.monthly import is_model
+            if is_model(paths[0]):
+                self.monthly_requested.emit(str(paths[0]))
+                return
         from app.components.auto_dialog import AutoDialog
         dialog=AutoDialog(self)
+        dialog.monthly_requested.connect(self.monthly_requested.emit)
         dialog.entry_ready.connect(lambda key:self._switch(f"ai:{key}"))
         dialog.initial_mode=mode
         if paths:dialog.load(paths)
@@ -434,6 +465,7 @@ class DashboardPage(PageBase):
         self.load()
 
     def load(self) -> None:
+        self.refresh_monthly()
         self._serial += 1
         serial = self._serial
         length = self.weeks

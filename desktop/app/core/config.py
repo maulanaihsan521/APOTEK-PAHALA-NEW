@@ -9,7 +9,7 @@ from PySide6.QtCore import QSettings, QStandardPaths
 APP_NAME = "Apotek Pahala"
 PROFILE_LABEL = " · Uji lokal" if os.getenv("APOTEK_REVIEW") == "1" else ""
 APP_SUBTITLE = "Pharmacy Intelligence" + PROFILE_LABEL
-APP_VERSION = "1.8.0"
+APP_VERSION = "1.9.0"
 APP_YEAR = "2026"
 DEVELOPER = "Tim Capstone Design — Sistem Informasi, Universitas Telkom"
 

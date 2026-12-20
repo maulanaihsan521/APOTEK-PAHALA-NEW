@@ -1,6 +1,10 @@
-# Apotek Pahala Desktop 1.8.0
+# Apotek Pahala Desktop 1.9.0
 
-Aplikasi Windows untuk mengelola stok apotek dan memprediksi permintaan obat. Antarmuka desktop memakai PySide6, layanan lokal memakai FastAPI dan SQLite, dan model prediksi otomatis memakai Extra Trees.
+Aplikasi Windows untuk mengelola stok apotek dan memprediksi permintaan obat. Antarmuka desktop memakai PySide6, layanan lokal memakai FastAPI dan SQLite, dan proyeksi bulanan memakai ADI–CV², K-Means serta Residual CatBoost. Analisis mingguan tetap tersedia secara terpisah.
+
+## Proyeksi final 2026
+
+Masuk sebagai admin, lalu buka **Ringkasan → Buka proyeksi → Buka ZIP model**. Pilih **paket_pengolahan_model.zip**. Hasil disimpan lokal dan tersedia saat membuka kembali menu Prediksi Permintaan. Lihat [rincian model dan validasi](MODEL_BULANAN.md).
 
 ## Menjalankan dari kode sumber
 
@@ -62,6 +66,6 @@ Jalankan kedua kelompok tes secara terpisah karena masing-masing memakai paket P
 - `mobile-web/dist/` memuat hasil kompilasi antarmuka web yang tersedia di proyek ini.
 - `packaging/` memuat skrip pembuatan MSI untuk Windows x64. Skrip memerlukan Python embeddable di `work/embed`, WiX dengan Candle dan Light di `work/wix`, serta kompilator C# .NET Framework. Jalankan `packaging/runtime.py` sebelum `packaging/build.py`.
 
-Setelah MSI terbentuk, jalankan `python packaging/build_setup.py rilis/ApotekPahala-1.8.0-x64.msi` untuk membuat pemasang EXE dengan logo aplikasi.
+Setelah MSI terbentuk, jalankan `python packaging/build_setup.py rilis/ApotekPahala-1.9.0-x64.msi` untuk membuat pemasang EXE dengan logo aplikasi.
 
 Data apotek, arsip kasir, profil pengguna, berkas rahasia, hasil prediksi dan paket instalasi disimpan terpisah. Gunakan data yang diizinkan untuk pengujian dan periksa perubahan dengan `git status` sebelum mengirim commit.

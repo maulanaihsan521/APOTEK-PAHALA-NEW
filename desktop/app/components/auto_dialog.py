@@ -32,6 +32,7 @@ NOTES = [
 class AutoDialog(QDialog):
     progress = Signal(str)
     entry_ready = Signal(int)
+    monthly_requested = Signal(str)
 
     def __init__(self,parent=None):
         super().__init__(parent)
@@ -152,6 +153,17 @@ class AutoDialog(QDialog):
     def load(self,paths,append=False,restore_key=None):
         if self.busy or (not paths and not restore_key):
             return
+        if paths:
+            from app.core.monthly import is_model
+            if any(is_model(path) for path in paths):
+                if len(paths) != 1 or append:
+                    self.info.set_message("Buka paket model sendiri melalui Pilih file, tanpa data tambahan.", "warning")
+                elif self.parent() is not None:
+                    self.monthly_requested.emit(str(paths[0]))
+                    self.accept()
+                else:
+                    self.info.set_message("Masuk sebagai admin di aplikasi utama, lalu buka Prediksi Permintaan → Bulanan.", "info")
+                return
         previous = self.entry if append else None
         self.entry = None
         self.history.setEnabled(False)

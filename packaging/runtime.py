@@ -11,7 +11,7 @@ packages = '''fastapi starlette uvicorn h11 anyio sniffio idna click colorama sq
 pydantic pydantic-core annotated-types typing-extensions typing-inspection annotated-doc python-multipart
 python-dotenv pyjwt httpx httpcore certifi requests charset-normalizer urllib3
 pandas numpy scikit-learn scipy joblib threadpoolctl python-dateutil six pytz tzdata
-openpyxl et-xmlfile reportlab pillow packaging shiboken6 cloudpickle xlrd narwhals'''.split()
+openpyxl et-xmlfile reportlab pillow packaging shiboken6 cloudpickle xlrd narwhals catboost graphviz pyarrow'''.split()
 
 def copy(src, relative):
     target = dst / relative

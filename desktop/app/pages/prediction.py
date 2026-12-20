@@ -28,6 +28,7 @@ from app.components.widgets import (
     InlineBanner,
     ResponsiveCardRow,
     SectionHeader,
+    SegmentedControl,
     StatTile,
     Table,
     ThemedButton,
@@ -66,8 +67,27 @@ class PredictionPage(PageBase):
         self._options_loaded = False
         self._running = False
 
+        self.monthly = None
+        weekly_layout = self.body
+        if user.get("role") == "admin":
+            from app.components.monthly_panel import MonthlyPanel
+            from app.core.monthly import location
+            self.mode = SegmentedControl([("monthly", "Bulanan · CatBoost 2026"),
+                                          ("weekly", "Mingguan · transaksi aktif")],
+                                         "monthly" if location().exists() else "weekly")
+            self.body.addWidget(self.mode)
+            self.monthly = MonthlyPanel(runner, self)
+            self.weekly = QWidget()
+            weekly_layout = QVBoxLayout(self.weekly)
+            weekly_layout.setContentsMargins(0, 0, 0, 0)
+            weekly_layout.setSpacing(14)
+            self.body.addWidget(self.monthly)
+            self.body.addWidget(self.weekly)
+            self.mode.changed.connect(self.change_mode)
+            self.monthly.setVisible(self.mode.value() == "monthly")
+            self.weekly.setVisible(self.mode.value() == "weekly")
         self.notice = PageNotice()
-        self.body.addWidget(self.notice)
+        weekly_layout.addWidget(self.notice)
 
         controls = Card(padding=16, spacing=11)
         controls.body.addWidget(
@@ -119,7 +139,7 @@ class PredictionPage(PageBase):
         self.run_button.clicked.connect(self._run_prediction)
         bottom_row.addWidget(self.run_button)
         controls.body.addLayout(bottom_row)
-        self.body.addWidget(controls)
+        weekly_layout.addWidget(controls)
 
         self.stat_average = StatTile("Permintaan rata-rata", "chart-column", "primary")
         self.stat_forecast = StatTile("Total prakiraan", "trending-up", "accent")
@@ -132,7 +152,7 @@ class PredictionPage(PageBase):
         self.stat_accuracy.setToolTip(
             "Akurasi indikatif = 100% dikurangi WAPE. Angka ini indikatif, bukan jaminan permintaan nyata."
         )
-        self.body.addWidget(
+        weekly_layout.addWidget(
             ResponsiveCardRow(
                 [self.stat_average, self.stat_forecast, self.stat_mape, self.stat_accuracy],
                 spacing=12,
@@ -145,7 +165,7 @@ class PredictionPage(PageBase):
         )
         self.metric_help.setObjectName("MutedSmall")
         self.metric_help.setWordWrap(True)
-        self.body.addWidget(self.metric_help)
+        weekly_layout.addWidget(self.metric_help)
 
         chart_row = QHBoxLayout()
         chart_row.setSpacing(14)
@@ -213,7 +233,7 @@ class PredictionPage(PageBase):
         demo_row.addWidget(self.info_note)
         info_card.body.addLayout(demo_row)
         chart_row.addWidget(info_card, 3)
-        self.body.addLayout(chart_row)
+        weekly_layout.addLayout(chart_row)
 
         detail_row = QHBoxLayout()
         detail_row.setSpacing(14)
@@ -254,7 +274,7 @@ class PredictionPage(PageBase):
         feature_card.body.addWidget(self.feature_note)
         feature_card.body.addStretch(1)
         detail_row.addWidget(feature_card, 2)
-        self.body.addLayout(detail_row)
+        weekly_layout.addLayout(detail_row)
 
         eval_row = QHBoxLayout()
         eval_row.setSpacing(14)
@@ -288,7 +308,7 @@ class PredictionPage(PageBase):
         self.comparison_note.setWordWrap(True)
         comparison_card.body.addWidget(self.comparison_note)
         eval_row.addWidget(comparison_card, 2)
-        self.body.addLayout(eval_row)
+        weekly_layout.addLayout(eval_row)
 
         history_card = Card(padding=17, spacing=8)
         history_card.body.addWidget(
@@ -305,10 +325,21 @@ class PredictionPage(PageBase):
                 item.setTextAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         self.history_table.verticalHeader().setDefaultSectionSize(40)
         history_card.body.addWidget(self.history_table)
-        self.body.addWidget(history_card)
-        self.body.addStretch(1)
+        weekly_layout.addWidget(history_card)
+        weekly_layout.addStretch(1)
+
+    def change_mode(self, mode):
+        self.mode.set_value(mode)
+        self.monthly.setVisible(mode == "monthly")
+        self.weekly.setVisible(mode == "weekly")
+        self.scroll.verticalScrollBar().setValue(0)
+        if self.isVisible():
+            self.on_show()
 
     def on_show(self) -> None:
+        if self.monthly is not None and self.mode.value() == "monthly":
+            self.monthly.on_show()
+            return
         if not self._options_loaded:
             self._load_options()
         else:
