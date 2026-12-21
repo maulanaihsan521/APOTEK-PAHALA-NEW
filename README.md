@@ -6,9 +6,23 @@
 
 **Versi 2.1.0 untuk Windows x64** · Proyek Capstone Sistem Informasi, Universitas Telkom
 
+**[Unduh installer untuk Windows x64 (EXE, 195 MiB)](https://github.com/maulanaihsan521/APOTEK-PAHALA-NEW/releases/download/v2.1.0/ApotekPahala-Setup-2.1.0-x64.exe)** · [Catatan rilis](https://github.com/maulanaihsan521/APOTEK-PAHALA-NEW/releases/tag/v2.1.0) · [SHA-256](https://github.com/maulanaihsan521/APOTEK-PAHALA-NEW/releases/download/v2.1.0/SHA256.txt)
+
 Apotek Pahala membantu pengelola apotek memeriksa penjualan bersih tiap obat dan memperkirakan permintaan untuk perencanaan stok. Pilih folder kasir sekali, lalu buka kembali hasilnya dari **Ringkasan**. Aplikasi menyimpan riwayat di komputer pengguna dan dapat mengolah penjualan tanpa koneksi internet.
 
 [Panduan penggunaan](Panduan_Analisis_AI.md) · [Metode dan evaluasi](MODEL_BULANAN.md) · [Jalankan dari kode sumber](#jalankan-dari-kode-sumber)
+
+## Instal di Windows
+
+1. Unduh [ApotekPahala-Setup-2.1.0-x64.exe](https://github.com/maulanaihsan521/APOTEK-PAHALA-NEW/releases/download/v2.1.0/ApotekPahala-Setup-2.1.0-x64.exe) untuk Windows 10 atau 11 (64-bit). Python sudah disertakan.
+2. Jika memperbarui versi lama, tutup aplikasi dan [cadangkan profil](#penyimpanan-dan-cadangan).
+3. Jalankan installer, klik **Pasang**, lalu buka **Apotek Pahala Desktop** dari menu Start. Pada profil baru, buat kata sandi admin.
+
+Installer belum ditandatangani secara digital. Windows dapat menampilkan peringatan penerbit tidak dikenal. Untuk memeriksa berkas, jalankan perintah berikut di PowerShell dari folder unduhan. Cocokkan hasilnya dengan [SHA256.txt](https://github.com/maulanaihsan521/APOTEK-PAHALA-NEW/releases/download/v2.1.0/SHA256.txt) sebelum memasang aplikasi.
+
+```powershell
+Get-FileHash -Algorithm SHA256 -LiteralPath '.\ApotekPahala-Setup-2.1.0-x64.exe'
+```
 
 ## Apa yang bisa diperiksa?
 
