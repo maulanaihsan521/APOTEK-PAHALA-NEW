@@ -1,7 +1,13 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Reflection;
 using System.Windows.Forms;
+
+[assembly: AssemblyTitle("Apotek Pahala Desktop")]
+[assembly: AssemblyCompany("Tim Capstone Apotek Pahala")]
+[assembly: AssemblyProduct("Apotek Pahala Desktop")]
+
 class Launcher {
     [STAThread]
     static void Main() {

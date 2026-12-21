@@ -215,12 +215,13 @@ def build_report(
             notes = "Buat rekomendasi terlebih dahulu melalui menu Rekomendasi Pengadaan."
         else:
             items = recommendation.items
+            missing_costs = sum(item.unit_price <= 0 for item in items)
             summary = [
                 ("Kode rekomendasi", recommendation.code),
                 ("Status", procurement_status_label(recommendation.status)),
                 ("Periode", f"{recommendation.period_weeks} pekan"),
                 ("Jumlah item", f"{len(items)} obat"),
-                ("Total perkiraan", _format_rupiah(recommendation.total_estimated_cost)),
+                ("Perkiraan parsial" if missing_costs else "Total perkiraan", _format_rupiah(recommendation.total_estimated_cost)),
                 (
                     "Barang diterima",
                     f"{sum(item.received_qty or 0 for item in items)} dari "
@@ -236,6 +237,8 @@ def build_report(
                      for item in items[:7]]
             notes = ("Rekomendasi dihitung dari prakiraan permintaan, stok fisik, stok pengaman, dan lead time. "
                      "Angka adalah usulan yang perlu ditinjau manajemen.")
+            if missing_costs:
+                notes += f" Biaya belum mencakup {missing_costs} obat tanpa harga beli."
 
     return {
         "type": report_type,

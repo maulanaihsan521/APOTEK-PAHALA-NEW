@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from app.core.deps import get_current_user, require_admin
 from app.database.database import get_db
@@ -50,7 +50,7 @@ def list_medicines(
     _: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    query = select(Medicine)
+    query = select(Medicine).options(selectinload(Medicine.inventory))
     if not include_inactive:
         query = query.where(Medicine.is_active.is_(True))
     if q:
@@ -72,11 +72,14 @@ def categories(_: User = Depends(get_current_user), db: Session = Depends(get_db
 
 
 @router.get("/{medicine_id}", summary="Detail obat")
-def get_medicine(medicine_id: int, _: User = Depends(get_current_user), db: Session = Depends(get_db)):
+def get_medicine(medicine_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     medicine = db.get(Medicine, medicine_id)
     if not medicine:
         raise HTTPException(status_code=404, detail="Obat tidak ditemukan.")
-    return medicine_payload(medicine)
+    data = medicine_payload(medicine)
+    if user.role and user.role.name == "admin":
+        data["cost_price"] = medicine.cost_price
+    return data
 
 
 @router.post("", status_code=201, summary="Tambah obat")
@@ -91,6 +94,7 @@ def create_medicine(payload: MedicineCreate, admin: User = Depends(require_admin
         category=payload.category,
         unit=payload.unit,
         price=payload.price,
+        cost_price=payload.cost_price,
         min_stock=payload.min_stock,
         safety_stock=payload.safety_stock,
         # Ambang yang diisi eksplisit saat pembuatan dianggap manual;
@@ -110,7 +114,7 @@ def create_medicine(payload: MedicineCreate, admin: User = Depends(require_admin
     log_activity(db, admin, "medicine", f"Obat {medicine.name} ditambahkan.", "medicine", medicine.id)
     db.commit()
     db.refresh(medicine)
-    return medicine_payload(medicine)
+    return {**medicine_payload(medicine), "cost_price": medicine.cost_price}
 
 
 @router.put("/{medicine_id}", summary="Ubah obat")
@@ -127,7 +131,7 @@ def update_medicine(
         if db.scalar(select(Medicine).where(Medicine.code == payload.code, Medicine.id != medicine_id)):
             raise HTTPException(status_code=409, detail="Kode obat sudah digunakan.")
         medicine.code = payload.code
-    for field in ("name", "category", "unit", "price", "min_stock", "safety_stock",
+    for field in ("name", "category", "unit", "price", "cost_price", "min_stock", "safety_stock",
                   "lead_time_days", "purchase_unit", "is_priority", "is_active"):
         value = getattr(payload, field)
         if value is not None:
@@ -144,7 +148,7 @@ def update_medicine(
     if physical_stock <= medicine.min_stock:
         notify(db, "stock", "Stok kritis", f"{medicine.name} berada pada level kritis.", "danger")
         db.commit()
-    return medicine_payload(medicine)
+    return {**medicine_payload(medicine), "cost_price": medicine.cost_price}
 
 
 @router.delete("/{medicine_id}", summary="Nonaktifkan obat")

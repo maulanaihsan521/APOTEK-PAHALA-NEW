@@ -51,7 +51,9 @@ def generate(
     db: Session = Depends(get_db),
 ):
     try:
-        recommendation = create_recommendation(db, payload.period_weeks, user, payload.notes)
+        if payload.forecast_source != "weekly":
+            require_admin(user)
+        recommendation = create_recommendation(db, payload.period_weeks, user, payload.notes, payload.forecast_source)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     return serialize(recommendation)
@@ -60,10 +62,12 @@ def generate(
 @router.post("/simulate", summary="Simulasi asumsi pengadaan tanpa menyimpan")
 def simulate_procurement(
     payload: ProcurementSimulation,
-    _: User = Depends(get_current_user),
+    user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
     try:
+        if payload.forecast_source != "weekly":
+            require_admin(user)
         return simulate(db, payload.period_weeks, payload.model_dump(exclude={"period_weeks"}))
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc

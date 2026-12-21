@@ -17,7 +17,7 @@ from datetime import date, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import desc, func, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from app.ml.service import forecast_for
 from app.models.models import (
@@ -52,6 +52,8 @@ def status_label(status: str | None) -> str:
 
 
 def _urgency(current: int, min_stock: int, net: float, avg_week: float) -> str:
+    if net <= 0 and current >= min_stock and avg_week <= 0:
+        return "rendah"
     if current <= min_stock * 0.5 or (current < min_stock and net > 0):
         return "kritis"
     if current < min_stock or net >= avg_week * 2:
@@ -97,17 +99,39 @@ def build_items(db: Session, period_weeks: int, config: dict[str, Any] | None = 
     safety_days = int(config.get("safety_stock_days", 14))
     lead_days = int(config.get("lead_time_days", 7))
     rounding = max(1, int(config.get("rounding_unit", 1)))
-    medicines = db.scalars(select(Medicine).where(Medicine.is_active.is_(True)).order_by(Medicine.name)).all()
+    medicines = db.scalars(select(Medicine).options(selectinload(Medicine.inventory))
+                           .where(Medicine.is_active.is_(True)).order_by(Medicine.name)).all()
+    source = config.get("forecast_source", "weekly")
+    if source != "weekly":
+        from app.ml.purchasing import plan as calculate_plan
+        eligible = [m for m in medicines if not m.is_demo]
+        if not eligible:
+            raise ValueError("Impor master obat dan stok aktif dahulu. Simulasi per obat tersedia di Prediksi Permintaan → Bulanan.")
+        # Impor master membuat saldo nol sementara. Angka itu belum membuktikan stok kosong.
+        confirmed = [m for m in eligible if m.inventory is not None and
+                     (m.inventory.physical_stock > 0 or m.inventory.last_opname_date is not None)]
+        config["unverified_inventory"] = len(eligible) - len(confirmed)
+        if not confirmed:
+            raise ValueError("Stok belum dikonfirmasi. Gunakan Sesuaikan Stok atau impor stok dengan tanggal opname, termasuk bila stok nol.")
+        start, totals, label = calculate_plan(db, confirmed, period_weeks, source)
+        config["missing_forecasts"] = len(confirmed) - len(totals)
+        config["skipped_demo"] = len(medicines) - len(eligible)
+        config["forecast_label"] = label
     rows: list[dict[str, Any]] = []
     for medicine in medicines:
-        inventory = medicine.inventory or db.scalar(
-            select(Inventory).where(Inventory.medicine_id == medicine.id)
-        )
+        inventory = medicine.inventory
         current = inventory.physical_stock if inventory else 0
-        predicted, run = forecast_for(db, medicine.id, period_weeks)
-        if run is None:
+        if source != "weekly" and medicine.is_demo:
             continue
-        forecast_start = run.start_date
+        if source == "weekly":
+            predicted, run = forecast_for(db, medicine.id, period_weeks)
+            if run is None:
+                continue
+            forecast_start = run.start_date
+        else:
+            if medicine.id not in totals or inventory is None:
+                continue
+            predicted, forecast_start = totals[medicine.id], start
         forecast_end = forecast_start + timedelta(days=7 * max(period_weeks, 1) - 1)
         plan = line_plan(
             predicted, current, medicine.min_stock, period_weeks,
@@ -120,6 +144,10 @@ def build_items(db: Session, period_weeks: int, config: dict[str, Any] | None = 
             f"stok fisik {current:,}; stok pengaman {safety:,}; kebutuhan waktu tunggu {lead:,}; "
             f"minimum stok {medicine.min_stock:,}."
         ).replace(",", ".")
+        if source != "weekly":
+            reason = label + " · " + reason
+        if not medicine.cost_price or medicine.cost_price <= 0:
+            reason += " Harga beli belum diisi. Biaya item ini belum dihitung."
         rows.append({
             "medicine_id": medicine.id,
             "name": medicine.name,
@@ -133,7 +161,7 @@ def build_items(db: Session, period_weeks: int, config: dict[str, Any] | None = 
             "min_stock": medicine.min_stock,
             "recommended_qty": plan["recommended_qty"],
             "final_qty": plan["recommended_qty"],
-            "unit_price": medicine.cost_price or medicine.price,
+            "unit_price": max(0.0, medicine.cost_price or 0.0),
             "urgency": plan["urgency"],
             "reason": reason,
             "forecast_start": forecast_start,
@@ -172,8 +200,11 @@ def simulate(
         for key in SIMULATION_KEYS
     }
     weeks = int(period_weeks or config.get("default_horizon_weeks", 4))
+    config = dict(config, forecast_source=overrides.get("forecast_source", "weekly"))
     rows = build_items(db, weeks, config)
     if not rows:
+        if config["forecast_source"] != "weekly":
+            raise ValueError("Periksa kecocokan kode dan ketersediaan saldo stok.")
         raise ValueError(
             "Belum ada prakiraan lengkap untuk periode ini. Jalankan analisis dengan horizon yang sesuai."
         )
@@ -241,6 +272,10 @@ def simulate(
         "period_weeks": weeks,
         "active": active,
         "scenario": scenario,
+        "forecast_label": config.get("forecast_label", "Prediksi mingguan"),
+        "unverified_inventory": config.get("unverified_inventory", 0),
+        "missing_forecasts": config.get("missing_forecasts", 0),
+        "missing_costs": sum(row["unit_price"] <= 0 for row in rows),
         "changed": scenario != active,
         "forecast_start": min(starts).isoformat() if starts else None,
         "forecast_end": max(ends).isoformat() if ends else None,
@@ -272,10 +307,13 @@ def create_recommendation(
     period_weeks: int,
     user: User | None,
     notes: str | None = None,
+    forecast_source: str = "weekly",
 ) -> ProcurementRecommendation:
-    config = get_procurement_config(db)
+    config = dict(get_procurement_config(db), forecast_source=forecast_source)
     items = build_items(db, period_weeks, config)
     if not items:
+        if forecast_source != "weekly":
+            raise ValueError("Tidak ada produk dengan prakiraan dan saldo stok tercatat. Periksa inventaris.")
         raise ValueError(
             "Belum ada prakiraan lengkap untuk periode ini. Jalankan analisis dengan horizon yang sesuai."
         )
@@ -286,8 +324,10 @@ def create_recommendation(
     ) or 0
     code = f"{prefix}-{count_today + 1:03d}"
     assumptions = dict(config)
-    active_count = db.scalar(select(func.count()).select_from(Medicine).where(Medicine.is_active.is_(True)))
-    assumptions["missing_forecasts"] = max(0, (active_count or 0) - len(items))
+    if forecast_source == "weekly":
+        active_count = db.scalar(select(func.count()).select_from(Medicine).where(Medicine.is_active.is_(True)))
+        assumptions["missing_forecasts"] = max(0, (active_count or 0) - len(items))
+    assumptions["missing_costs"] = sum(row["unit_price"] <= 0 for row in items)
     starts = [row.get("forecast_start") for row in items if row.get("forecast_start")]
     ends = [row.get("forecast_end") for row in items if row.get("forecast_end")]
     assumptions["mixed_periods"] = len(set(starts)) > 1

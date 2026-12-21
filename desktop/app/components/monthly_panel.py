@@ -1,5 +1,8 @@
 """Proyeksi tetap bulanan di profil lokal admin."""
 from pathlib import Path
+from calendar import monthrange
+from math import ceil
+from PySide6.QtWidgets import QSpinBox
 
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import (QComboBox, QFileDialog, QHBoxLayout, QLabel, QLineEdit,
@@ -104,6 +107,23 @@ class MonthlyPanel(QWidget):
         self.chart = TrendChart(actual_label="Aktual 2025", predicted_label="Proyeksi 2026", height=215)
         for widget in (self.title, self.desc, self.chart):
             self.detail.body.addWidget(widget)
+        self.plan_box = QWidget()
+        controls = QHBoxLayout(self.plan_box)
+        controls.setContentsMargins(0, 0, 0, 0)
+        self.stock, self.lead, self.reserve = QSpinBox(), QSpinBox(), QSpinBox()
+        for label, field, maximum, initial in [
+            ("Stok fisik", self.stock, 100000000, -1), ("Tunggu (hari)", self.lead, 365, 7),
+            ("Cadangan (hari)", self.reserve, 365, 14)]:
+            controls.addWidget(QLabel(label))
+            field.setRange(min(initial, 0), maximum)
+            field.setValue(initial)
+            field.valueChanged.connect(self.preview)
+            controls.addWidget(field)
+        self.stock.setSpecialValueText("Isi stok")
+        self.plan_note = QLabel()
+        self.plan_note.setWordWrap(True)
+        self.detail.body.addWidget(self.plan_box)
+        self.detail.body.addWidget(self.plan_note)
         body.addWidget(self.detail)
         self.info = QLabel()
         self.info.setWordWrap(True)
@@ -228,6 +248,27 @@ class MonthlyPanel(QWidget):
         self.desc.setText(f"Pola jual {p['pattern']}  ·  ADI {number(p['adi'], 2)}  ·  CV² {number(p['cv2'], 2)}  ·  "
                           f"Pola stok {p['supply']}  ·  Harga beli {rupiah(p['price'], 2) if p['price'] > 0 else 'tidak tersedia'}")
         self.chart.set_data(list(MONTHS_ID.values()), p["actual"], p["units"])
+
+        self.stock.setValue(-1)
+        self.preview()
+
+    def preview(self, *_):
+        month = self.period.currentIndex()
+        self.plan_box.setVisible(bool(month))
+        if not month:
+            self.plan_note.setText("Pilih satu bulan untuk menyimulasikan pembelian dengan stok fisik.")
+            return
+        row = self.table.currentRow()
+        index = self.page * self.size + row
+        if row < 0 or index >= len(self.rows) or self.stock.value() < 0:
+            self.plan_note.setText("Isi stok dalam satuan yang sama dengan penjualan. Simulasi ini tidak menyimpan pesanan.")
+            return
+        product, units = self.rows[index]
+        daily = units / monthrange(2026, month)[1]
+        need = max(0, units + ceil(daily*self.lead.value()) + ceil(daily*self.reserve.value()) - self.stock.value())
+        cost = rupiah(need * product["price"]) if product["price"] > 0 else "harga belum tersedia"
+        self.plan_note.setText(f"Simulasi sebulan penuh · {number(need)} unit · {cost}. "
+                               "Periksa pesanan berjalan. Stok dan draf tidak berubah.")
 
     def save_csv(self):
         path, _ = QFileDialog.getSaveFileName(self, "Simpan proyeksi sesuai filter", "Proyeksi_2026.csv", "CSV (*.csv)")

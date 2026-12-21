@@ -891,6 +891,14 @@ class MedicineDialog(FormDialog):
         self.price.setPrefix("Rp ")
         self.price.setSingleStep(500)
         self.price.setValue(float(medicine.get("price", 0)) if medicine else 0)
+        self.cost = QDoubleSpinBox()
+        self.cost.setRange(0, max(1_000_000_000, float((medicine or {}).get("cost_price") or 0)))
+        self.cost.setDecimals(2)
+        self.cost.setSingleStep(100)
+        self.cost.setPrefix("Rp ")
+        self.cost.setSpecialValueText("Belum diisi")
+        self.cost.setToolTip("Harga beli per satuan penjualan. Biaya pengadaan mengecualikan harga kosong.")
+        self.cost.setValue(float((medicine or {}).get("cost_price") or 0))
         self.min_stock = QSpinBox()
         self.min_stock.setRange(0, 1_000_000)
         self.min_stock.setValue(int(medicine.get("min_stock", 0)) if medicine else 0)
@@ -915,13 +923,17 @@ class MedicineDialog(FormDialog):
             ratios=(1, 2),
         )
         self.row(Field("Kategori", self.category), Field("Satuan", self.unit))
-        self.row(Field("Harga jual", self.price), Field("Satuan pembelian", self.purchase_unit))
+        self.row(Field("Harga jual", self.price), Field("Harga beli per satuan", self.cost))
+        self.field("Satuan pembelian", self.purchase_unit)
         self.row(
             Field("Minimum stok", self.min_stock),
             Field("Stok pengaman", self.safety_stock),
             Field("Lead time", self.lead_time),
         )
-        self.row(Field("Stok sistem", self.system_stock), Field("Stok fisik", self.physical_stock))
+        if not medicine:
+            self.row(Field("Stok sistem", self.system_stock), Field("Stok fisik", self.physical_stock))
+        else:
+            self.note("Untuk memperbarui stok fisik, gunakan Sesuaikan Stok di Manajemen Stok.", "info")
         self.form.addWidget(self.priority)
         if not medicine:
             self.note("Stok awal dicatat sebagai stok sistem dan fisik. Riwayat perubahan tersedia di Manajemen Stok.", "info")
@@ -940,6 +952,13 @@ class MedicineDialog(FormDialog):
             "purchase_unit": self.purchase_unit.currentText().strip() or "Strip",
             "is_priority": self.priority.isChecked(),
         }
+        if self.medicine:
+            # Pertahankan presisi harga dari impor dan ambang otomatis bila isian tidak berubah.
+            for key in ("min_stock", "safety_stock", "price"):
+                if key in self.medicine and payload[key] == round(float(self.medicine[key])):
+                    del payload[key]
+        if not self.medicine or self.cost.value() != round(float(self.medicine.get("cost_price") or 0), 2):
+            payload["cost_price"] = self.cost.value()
         if not payload["code"] or len(payload["name"]) < 2:
             self.show_error("Kode dan nama obat wajib diisi.")
             return False

@@ -1,4 +1,4 @@
-# Analisis AI di Apotek Pahala 1.9.0
+# Analisis AI di Apotek Pahala 2.0.1
 
 Untuk paket final 2026, ikuti [panduan proyeksi bulanan](MODEL_BULANAN.md). Langkah di bawah ini menjelaskan analisis mingguan untuk arsip kasir.
 
@@ -34,3 +34,9 @@ Pintasan lokal `Buka_Analisis_AI.cmd` memakai riwayat mandiri. Saat belum ada ri
 Model Extra Trees belajar dari riwayat penjualan mingguan. Perlu minimal 16 pekan berturut-turut dengan data sumber, penjualan positif dalam minimal 6 dari 16 pekan terakhir dan aktivitas dalam 4 pekan terakhir. Dalam pekan yang memiliki transaksi apotek, kode tanpa transaksi dianggap memiliki permintaan nol. Barang dengan satuan berbeda perlu diseragamkan dulu.
 
 Galat menunjukkan rata-rata selisih absolut dalam satuan barang per pekan pada uji 4 pekan terakhir. Semakin kecil galat relatif terhadap permintaan, semakin dekat hasil uji dengan transaksi tercatat. Pekan terakhir yang belum lengkap dilewati. Perhatikan kolom **Mulai**. Jika data lama, hasil adalah simulasi historis. Tambahkan penjualan terbaru untuk memperbarui periode.
+
+## Memilih data untuk pengadaan
+
+Riwayat Analisis AI menyimpan hasil pembacaan arsip di profil lokal. Untuk simulasi per barang tanpa mengisi basis data operasional, gunakan paket model final di **Prediksi Permintaan → Bulanan · CatBoost 2026**. Untuk **Rekomendasi Pengadaan**, masukkan master obat, harga beli per satuan dan stok melalui **Impor data** atau **Manajemen Stok**. Gunakan kode yang persis sama dengan kode pada tabel bulanan. Catat tanggal opname jika stok fisik nol.
+
+Pilihan **CatBoost · latih dari transaksi aktif** memerlukan transaksi terkini dari modul Penjualan. Setiap perhitungan menggunakan riwayat sampai kemarin dan mengabaikan data demo. Lihat [panduan model dan pengadaan](MODEL_BULANAN.md).

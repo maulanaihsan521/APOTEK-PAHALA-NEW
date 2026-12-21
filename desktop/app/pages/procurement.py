@@ -1,6 +1,7 @@
 """Halaman Rekomendasi Pengadaan."""
 from __future__ import annotations
 
+from datetime import date, timedelta
 from typing import Any
 
 from PySide6.QtCore import Qt, QTimer
@@ -119,6 +120,23 @@ def receipt_summary_tone(data: dict) -> str:
     return "success" if data.get("status") == "received" else "info"
 
 
+def coverage_warning(details: dict) -> str:
+    items = []
+    if count := details.get("unverified_inventory"):
+        items.append(f"{count} obat dilewati karena stok belum dikonfirmasi.")
+    if count := details.get("missing_forecasts"):
+        items.append(f"{count} obat tidak memiliki prakiraan yang cocok.")
+    if count := details.get("missing_costs"):
+        items.append(f"Biaya belum mencakup {count} obat tanpa harga beli.")
+    return " ".join(items)
+
+
+def budget_total(value, missing, count):
+    if missing and missing >= count:
+        return "—"
+    return rupiah(value)
+
+
 def draft_warning(data: dict) -> str:
     end = data.get("forecast_end")
     details = data.get("assumptions") or {}
@@ -129,9 +147,8 @@ def draft_warning(data: dict) -> str:
         messages.append("Tanggal akhir prakiraan tidak tersedia.")
     if details.get("mixed_periods"):
         messages.append("Periode prakiraan antarobat berbeda.")
-    missing = details.get("missing_forecasts", 0)
-    if missing:
-        messages.append(f"{missing} obat tidak tercakup karena prakiraan tidak lengkap.")
+    if warning := coverage_warning(details):
+        messages.append(warning)
     return " ".join(messages)
 
 
@@ -204,6 +221,49 @@ def simulation_message(data: dict) -> str:
     )
 
 
+def fixed_weeks(today=None):
+    start = (today or date.today()) + timedelta(days=1)
+    if start.year != 2026:
+        return 0
+    return ((date(2026, 12, 31) - start).days + 1) // 7
+
+
+def link_duration(source, duration):
+    """Hindari pilihan periode yang melewati akhir paket bulanan."""
+    def refresh(*_):
+        fixed = source.currentData() == "fixed"
+        maximum = fixed_weeks()
+        valid = []
+        for index in range(duration.count()):
+            weeks = duration.itemData(index)
+            enabled = not fixed or (weeks is not None and weeks <= maximum)
+            duration.model().item(index).setEnabled(enabled)
+            if enabled:
+                valid.append(index)
+        if valid and duration.currentIndex() not in valid:
+            duration.setCurrentIndex(max((i for i in valid if duration.itemData(i) <= 4), default=valid[0]))
+        duration.setToolTip("Seluruh periode mulai besok harus berada pada 2026." if fixed else "")
+    source.currentIndexChanged.connect(refresh)
+    refresh()
+
+
+def source_selector(parent):
+    box = QComboBox()
+    box.addItem("Prediksi mingguan tersimpan", "weekly")
+    if getattr(parent, "is_admin", False):
+        box.addItem("CatBoost · latih dari transaksi aktif", "live")
+        box.addItem("CatBoost 2026 · prorata mulai besok", "fixed")
+        if not fixed_weeks():
+            idx = box.findData("fixed")
+            box.setItemText(idx, "CatBoost 2026 · di luar periode")
+            box.model().item(idx).setEnabled(False)
+        source = ((getattr(parent, "_current", None) or {}).get("assumptions") or {}).get("forecast_source")
+        if source == "live" or (source == "fixed" and fixed_weeks()):
+            box.setCurrentIndex(box.findData(source))
+    box.setToolTip("Aktif memakai sedikitnya 24 pekan hingga kemarin. Paket 2026 perlu kode yang sama. Periksa satuan dan pesanan berjalan.")
+    return box
+
+
 class ProcurementSimulationDialog(QDialog):
     """Simulasi asumsi pengadaan tanpa menyimpan pengaturan maupun draf."""
 
@@ -211,6 +271,7 @@ class ProcurementSimulationDialog(QDialog):
         super().__init__(parent)
         self.api = api
         self.period_weeks = period_weeks
+        self.source = source_selector(parent)
         self._runner = AsyncRunner(self)
         self._serial = 0
         self._data: dict | None = None
@@ -252,6 +313,20 @@ class ProcurementSimulationDialog(QDialog):
         head_text.addWidget(subtitle)
         head.addLayout(head_text, 1)
         layout.addLayout(head)
+        choice = QHBoxLayout()
+        choice.addWidget(self.source, 1)
+        self.duration = QComboBox()
+        for weeks in sorted({1, 2, 4, 8, 12, period_weeks or 4}):
+            self.duration.addItem(f"{weeks} pekan", weeks)
+        if not period_weeks:
+            self.duration.insertItem(0, "Durasi bawaan", None)
+        self.duration.setCurrentIndex(self.duration.findData(period_weeks) if period_weeks else 0)
+        choice.addWidget(self.duration)
+        link_duration(self.source, self.duration)
+        self.period_weeks = self.duration.currentData()
+        layout.addLayout(choice)
+        self.source.currentIndexChanged.connect(self._source_changed)
+        self.duration.currentIndexChanged.connect(self._source_changed)
         layout.addWidget(Divider(self))
 
         self.lead = QSpinBox()
@@ -391,8 +466,25 @@ class ProcurementSimulationDialog(QDialog):
         if self._started and self._ready:
             self._run()
 
+    def _source_changed(self, _index):
+        self._serial += 1
+        self._clear_results()
+        self.period_weeks = self.duration.currentData()
+        self._debounce.start()
+
+    def _clear_results(self):
+        self._data = None
+        self.table.setRowCount(0)
+        self.table_title.setText("Dampak per item")
+        self.active_label.clear()
+        for tile in (self.tile_units, self.tile_cost, self.tile_changed):
+            tile.set_value("—", "")
+            tile.setToolTip("")
+
     def _payload(self) -> dict[str, Any]:
         payload: dict[str, Any] = {"period_weeks": self.period_weeks}
+        if self.source.currentData() != "weekly":
+            payload["forecast_source"] = self.source.currentData()
         if self._ready:
             payload.update({
                 "lead_time_days": int(self.lead.value()),
@@ -427,6 +519,7 @@ class ProcurementSimulationDialog(QDialog):
     def _failed(self, message: str, _status: int, serial: int) -> None:
         if serial != self._serial:
             return
+        self._clear_results()
         self.summary_banner.set_message(message or "Simulasi gagal dihitung.", "danger")
 
     def _render(self) -> None:
@@ -442,6 +535,8 @@ class ProcurementSimulationDialog(QDialog):
             f"stok pengaman {active.get('safety_stock_days', 14)} hari · "
             f"pembulatan {active.get('rounding_unit', 1)} unit · periode {period} pekan"
         )
+        if self.source.currentData() != "weekly" and data.get("forecast_label"):
+            active_text = data["forecast_label"] + " · " + active_text
         self.active_label.setText(active_text)
         self.active_label.setToolTip(f"{active_text}{window}.")
         self.table_title.setText(f"Dampak per item{window}")
@@ -457,8 +552,10 @@ class ProcurementSimulationDialog(QDialog):
             f"Aktif {number(base.get('total_units', 0))} unit · {signed_percent(unit_pct)}",
         )
         self.tile_units.setToolTip(f"Selisih {signed_number(delta_units)} unit ({signed_percent(unit_pct)}).")
+        missing = int(data.get("missing_costs", 0))
         self.tile_cost.set_value(
-            rupiah(sim.get("total_estimated_cost", 0)),
+            budget_total(sim.get("total_estimated_cost", 0), missing, sim.get("total_items", 0)),
+            f"{missing} item tanpa harga beli" if missing else
             f"Aktif {rupiah(base.get('total_estimated_cost', 0))} · {signed_percent(delta.get('cost_percent'))}",
         )
         self.tile_cost.setToolTip(
@@ -477,7 +574,11 @@ class ProcurementSimulationDialog(QDialog):
             detail = "tidak ada perubahan jumlah"
             self.filter_changed.setText("Hanya item yang berubah")
         self.tile_changed.set_value(f"{changed} dari {total} item", detail)
-        self.summary_banner.set_message(simulation_message(data), "info")
+        warning = coverage_warning(data)
+        message = simulation_message(data)
+        if missing and missing >= total:
+            message = "Lengkapi harga beli di Manajemen Stok untuk menghitung biaya."
+        self.summary_banner.set_message((warning + " " + message).strip(), "warning" if warning else "info")
         self.filter_changed.setEnabled(changed > 0)
         if changed == 0 and self.filter_changed.isChecked():
             self.filter_changed.blockSignals(True)
@@ -559,11 +660,12 @@ class ProcurementSimulationDialog(QDialog):
                 row, 5, signed_number(delta_qty), Qt.AlignmentFlag.AlignRight,
                 color=theme.tokens["primary"] if delta_qty else theme.tokens["muted"], bold=bool(delta_qty),
             )
-            self.table.add_item(row, 6, rupiah(sim.get("subtotal", 0)), Qt.AlignmentFlag.AlignRight, bold=True)
+            priced = item.get("unit_price", 0) > 0
+            self.table.add_item(row, 6, rupiah(sim.get("subtotal", 0)) if priced else "—", Qt.AlignmentFlag.AlignRight, bold=True)
             delta_cost = float(item.get("delta_cost", 0) or 0)
             cost_changed = abs(delta_cost) >= 0.005
             self.table.add_item(
-                row, 7, signed_rupiah(delta_cost), Qt.AlignmentFlag.AlignRight,
+                row, 7, signed_rupiah(delta_cost) if priced else "—", Qt.AlignmentFlag.AlignRight,
                 color=theme.tokens["primary"] if cost_changed else theme.tokens["muted"], bold=cost_changed,
             )
         self.table.scrollToTop()
@@ -854,23 +956,27 @@ class GenerateDialog(FormDialog):
             width=500,
             save_text="Hitung Rekomendasi",
         )
+        self.source = source_selector(parent)
+        self.field("Sumber prakiraan", self.source, required=True)
         self.period = QComboBox()
-        for value in (2, 4, 8, 12):
+        for value in (1, 2, 4, 8, 12):
             self.period.addItem(f"{value} pekan", value)
-        self.period.setCurrentIndex(1)
+        self.period.setCurrentIndex(2)
+        link_duration(self.source, self.period)
         self.notes = QTextEdit()
         self.notes.setPlaceholderText("Catatan pengadaan (opsional)")
         self.notes.setFixedHeight(80)
         self.field("Periode pengadaan", self.period, required=True)
         self.field("Catatan", self.notes)
         self.note(
-            "Angka rekomendasi bersifat usulan, bukan keputusan otomatis. Admin dapat menyesuaikan jumlah dengan alasan.",
+            "Periksa satuan, stok, dan pesanan berjalan. Paket 2026 hanya memakai kode yang sama persis. Model aktif dilatih ulang saat dihitung.",
             "info",
         )
         self.bind_save(self._generate)
 
     def _generate(self) -> bool:
         payload = {
+            "forecast_source": self.source.currentData(),
             "period_weeks": int(self.period.currentData() or 4),
             "notes": self.notes.toPlainText().strip() or None,
         }
@@ -932,8 +1038,8 @@ class ItemDetailDialog(QDialog):
             ("Jumlah final", f"{number(item.get('final_qty'))} {item.get('unit', '')}"),
             ("Sudah diterima", f"{number(received)} {item.get('unit', '')}"),
             ("Sisa penerimaan", f"{number(remaining)} {item.get('unit', '')}"),
-            ("Harga beli satuan", rupiah(item.get("unit_price"))),
-            ("Subtotal", rupiah(item.get("subtotal"))),
+            ("Harga beli satuan", rupiah(item["unit_price"]) if item.get("unit_price") else "Belum diisi"),
+            ("Subtotal", rupiah(item.get("subtotal")) if item.get("unit_price") else "—"),
         ):
             right.addLayout(self._row(label, value, bold=label in {"Jumlah final", "Subtotal", "Sisa penerimaan"}))
         grid.addLayout(left, 1)
@@ -1233,7 +1339,7 @@ class ProcurementPage(PageBase):
         for tile in (self.tile_status, self.tile_period, self.tile_items, self.tile_cost):
             tile.set_value("—", "")
         self.assumption_banner.set_message(
-            "Rekomendasi dihitung dari hasil prediksi terbaru. Jalankan prediksi terlebih dahulu bila belum tersedia.",
+            "Pilih Buat Rekomendasi untuk menentukan sumber prakiraan dan durasi.",
             "info",
         )
 
@@ -1287,7 +1393,7 @@ class ProcurementPage(PageBase):
         warning = draft_warning(data)
         if warning:
             self.notice.show_message(
-                f"{warning} Periksa stok fisik dan buat draf baru setelah memperbarui prediksi.", "warning"
+                f"{warning} Periksa data di Manajemen Stok sebelum membuat draf baru.", "warning"
             )
         else:
             self.notice.clear()
@@ -1297,6 +1403,7 @@ class ProcurementPage(PageBase):
             else ""
         )
         self.assumption_banner.set_message(
+            f"{assumptions.get('forecast_label', 'Prediksi mingguan')} · "
             "Formula: prakiraan permintaan + stok pengaman + kebutuhan selama waktu tunggu (lead time) − stok fisik. "
             f"Asumsi aktif: waktu tunggu {lead} hari, stok pengaman {safety} hari, pembulatan {rounding} unit. "
             f"Angka adalah usulan yang dapat disesuaikan Admin.{window}",
@@ -1313,9 +1420,11 @@ class ProcurementPage(PageBase):
             f"{number(data.get('total_items', 0))} item",
             f"{number(data.get('total_units', 0))} unit total",
         )
+        missing = assumptions.get("missing_costs", 0)
+        cost_text = budget_total(data.get("total_estimated_cost", 0), missing, data.get("total_items", 0))
         self.tile_cost.set_value(
-            rupiah(data.get("total_estimated_cost", 0)),
-            "perkiraan biaya pembelian",
+            cost_text,
+            f"{missing} item tanpa harga beli" if missing else "perkiraan biaya pembelian",
         )
         items = data.get("items", [])
         self.table.setRowCount(0)
@@ -1363,7 +1472,7 @@ class ProcurementPage(PageBase):
             )
             remaining_cell.setToolTip(f"Sisa yang belum diterima {number(remaining)} {item.get('unit', '')}.")
             self.table.add_item(
-                row, 8, rupiah(item.get("subtotal")),
+                row, 8, rupiah(item.get("subtotal")) if item.get("unit_price") else "—",
                 Qt.AlignmentFlag.AlignRight, bold=True,
             )
             badge = Badge(urgency_label(item.get("urgency")), URGENCY_TONES.get(item.get("urgency", ""), "neutral"))
@@ -1388,7 +1497,7 @@ class ProcurementPage(PageBase):
         notes = data.get("notes")
         footer = (
             f"{len(items)} item · total {number(data.get('total_units', 0))} unit · "
-            f"estimasi {rupiah(data.get('total_estimated_cost', 0))}."
+            f"estimasi {cost_text}."
         )
         if data.get("receipt_count"):
             footer += (
@@ -1415,7 +1524,9 @@ class ProcurementPage(PageBase):
             holder_layout.addWidget(badge, 0, Qt.AlignmentFlag.AlignCenter)
             self.history_table.setCellWidget(row, 3, holder)
             self.history_table.add_item(row, 4, number(item.get("total_items", 0)), Qt.AlignmentFlag.AlignRight)
-            self.history_table.add_item(row, 5, rupiah(item.get("total_estimated_cost", 0)), Qt.AlignmentFlag.AlignRight)
+            missing = (item.get("assumptions") or {}).get("missing_costs", 0)
+            value = budget_total(item.get("total_estimated_cost", 0), missing, item.get("total_items", 0))
+            self.history_table.add_item(row, 5, value + (" *" if missing else ""), Qt.AlignmentFlag.AlignRight)
             actions = QWidget()
             actions_layout = QHBoxLayout(actions)
             actions_layout.setContentsMargins(0, 0, 0, 0)

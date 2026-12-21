@@ -276,10 +276,12 @@ class SimulationDialogTest(unittest.TestCase):
         dialog._run()
         self.assertTrue(wait_until(lambda: dialog.summary_banner.text.text() == api.fail))
         self.assertEqual(dialog.summary_banner._tone, "danger")
+        self.assertIsNone(dialog._data)
+        self.assertEqual(dialog.table.rowCount(), 0)
 
         api.fail = None
         dialog._run()
-        self.assertTrue(wait_until(lambda: dialog._data["scenario"]["rounding_unit"] == 10
+        self.assertTrue(wait_until(lambda: dialog._data and dialog._data["scenario"]["rounding_unit"] == 10
                                    and "Menghitung" not in dialog.summary_banner.text.text()))
         self.assertEqual(dialog.summary_banner._tone, "info")
 

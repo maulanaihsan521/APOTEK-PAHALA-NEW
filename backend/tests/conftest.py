@@ -79,12 +79,12 @@ def seeded_database():
         medicines = [
             Medicine(
                 code="TEST-AML", name="Amlodipine Test 5mg", category="Kardiovaskular",
-                unit="Strip", price=1500, min_stock=40, safety_stock=60,
+                unit="Strip", price=1500, cost_price=1000, min_stock=40, safety_stock=60,
                 purchase_unit="Box", is_priority=True,
             ),
             Medicine(
                 code="TEST-MET", name="Metformin Test 500mg", category="Metabolik",
-                unit="Strip", price=900, min_stock=30, safety_stock=50,
+                unit="Strip", price=900, cost_price=600, min_stock=30, safety_stock=50,
                 purchase_unit="Box", is_priority=False,
             ),
         ]

@@ -1,4 +1,4 @@
-# Apotek Pahala Desktop 1.9.0
+# Apotek Pahala Desktop 2.0.1
 
 Aplikasi Windows untuk mengelola stok apotek dan memprediksi permintaan obat. Antarmuka desktop memakai PySide6, layanan lokal memakai FastAPI dan SQLite, dan proyeksi bulanan memakai ADI–CV², K-Means serta Residual CatBoost. Analisis mingguan tetap tersedia secara terpisah.
 
@@ -42,7 +42,11 @@ Riwayat versi terpasang berada di `%LOCALAPPDATA%\ApotekPahalaDesktop\Data\ungga
 
 ## Simulasi asumsi pengadaan
 
-Pada halaman **Pengadaan**, tombol **Simulasi Asumsi** membuka perhitungan sementara untuk waktu tunggu, stok pengaman, dan pembulatan pembelian. Jendela menampilkan total usulan, estimasi biaya, ringkasan dampak, serta perbandingan per item terhadap pengaturan aktif. Periode mengikuti draf rekomendasi yang sedang tampil, atau periode bawaan pengaturan bila belum ada draf. Simulasi tidak menyimpan pengaturan, draf, maupun riwayat; menutup jendela membuang asumsi sementara. Tombol **Kembalikan ke asumsi aktif** memuat ulang nilai simulasi ke pengaturan yang berlaku.
+Untuk mencoba tanpa menyentuh stok, buka **Prediksi Permintaan → Bulanan · CatBoost 2026**, pilih satu bulan, klik produk, lalu isi **Stok fisik** di bawah grafik. Periksa satuan, waktu tunggu, dan hari cadangan. Simulasi ini memakai harga beli paket dan kebutuhan satu bulan penuh.
+
+Untuk membuat usulan dari data operasional, buka **Rekomendasi Pengadaan → Simulasi Asumsi**. Admin dapat memilih prediksi mingguan tersimpan, menggunakan prorata proyeksi bulanan 2026, atau melatih CatBoost dari transaksi aktif. Pilih periode, tinjau obat yang terlewat dan periksa biaya yang belum lengkap. **Kembalikan ke asumsi aktif** mengembalikan waktu tunggu, hari pengaman dan pembulatan. Simulasi tidak mengubah pengaturan atau membuat pesanan.
+
+**Buat Rekomendasi** menghitung ulang draf dengan pengaturan aktif. Pilih ulang sumber dan durasi yang diinginkan. Pastikan kode dan satuan cocok, harga beli per satuan sudah diisi di **Manajemen Stok**, dan saldo sesuai hasil opname. Untuk stok nol, catat tanggal opname agar sumber CatBoost bisa membedakan obat habis dari master yang baru dibuat. Biaya hanya meliputi harga beli positif. Lihat [sumber, persyaratan dan audit](MODEL_BULANAN.md).
 
 ## Penerimaan barang pengadaan
 
@@ -66,6 +70,6 @@ Jalankan kedua kelompok tes secara terpisah karena masing-masing memakai paket P
 - `mobile-web/dist/` memuat hasil kompilasi antarmuka web yang tersedia di proyek ini.
 - `packaging/` memuat skrip pembuatan MSI untuk Windows x64. Skrip memerlukan Python embeddable di `work/embed`, WiX dengan Candle dan Light di `work/wix`, serta kompilator C# .NET Framework. Jalankan `packaging/runtime.py` sebelum `packaging/build.py`.
 
-Setelah MSI terbentuk, jalankan `python packaging/build_setup.py rilis/ApotekPahala-1.9.0-x64.msi` untuk membuat pemasang EXE dengan logo aplikasi.
+Setelah MSI terbentuk, jalankan `python packaging/build_setup.py rilis/ApotekPahala-2.0.1-x64.msi` untuk membuat pemasang EXE dengan logo aplikasi.
 
 Data apotek, arsip kasir, profil pengguna, berkas rahasia, hasil prediksi dan paket instalasi disimpan terpisah. Gunakan data yang diizinkan untuk pengujian dan periksa perubahan dengan `git status` sebelum mengirim commit.

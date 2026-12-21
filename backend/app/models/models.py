@@ -1,9 +1,10 @@
 """Model relasional Apotek Pahala.
 
-Mencakup 17 tabel inti: roles, users, medicines, sales, weather_data, inventory,
+Mencakup 19 tabel operasional: roles, users, medicines, sales, weather_data, inventory,
 inventory_movements, prediction_runs, prediction_results, model_evaluations,
 procurement_recommendations, procurement_items, procurement_receipts,
-procurement_receipt_items, application_settings, activity_logs, notifications.
+procurement_receipt_items, application_settings, activity_logs, notifications,
+import_batches, revoked_tokens.
 """
 from __future__ import annotations
 

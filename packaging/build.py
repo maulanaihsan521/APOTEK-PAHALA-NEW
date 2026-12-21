@@ -2,6 +2,7 @@
 from pathlib import Path
 import xml.etree.ElementTree as xml
 import hashlib
+import re
 import shutil
 import uuid
 import subprocess
@@ -13,11 +14,30 @@ stage=root/'work'/'app'
 release=root/'rilis'
 release.mkdir(exist_ok=True)
 assert (stage/'runtime/pythonw.exe').is_file()
+
+
+def app_version(part):
+    config = (root / part / 'app/core/config.py').read_text(encoding='utf-8-sig')
+    match = re.search(r'''^APP_VERSION\s*=\s*["'](\d+\.\d+\.\d+)["']\s*$''', config, re.MULTILINE)
+    if not match:
+        raise ValueError(f'Nomor versi {part} tidak valid.')
+    return match[1]
+
+
+version = app_version('desktop')
+if app_version('backend') != version:
+    raise ValueError('Versi desktop dan layanan harus sama sebelum membuat pemasang.')
+info = root / 'work/LauncherVersion.cs'
+info.write_text(
+    f'[assembly: System.Reflection.AssemblyVersion("{version}.0")]\n'
+    f'[assembly: System.Reflection.AssemblyFileVersion("{version}.0")]\n',
+    encoding='utf8')
+
 for part in ['backend/app','desktop/app','mobile-web/dist']:
     shutil.copytree(part,stage/part,dirs_exist_ok=True,ignore=shutil.ignore_patterns('__pycache__','*.pyc'))
 for file in ['backend/run.py','desktop/run.py','bootstrap.py']:
     shutil.copy2(file,stage/file)
-subprocess.run([r'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe','/nologo','/target:winexe','/platform:x64',r'/win32icon:packaging\apotek-pahala.ico',r'/out:work\app\ApotekPahala.exe',r'packaging\Launcher.cs'],check=True)
+subprocess.run([r'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe','/nologo','/target:winexe','/platform:x64',r'/win32icon:packaging\apotek-pahala.ico',r'/out:work\app\ApotekPahala.exe',r'packaging\Launcher.cs',str(info)],check=True)
 os.chdir('work')
 def uid(s):return 'x'+hashlib.sha1(s.encode()).hexdigest()[:24]
 def add(parent,tag,**attrs):
@@ -25,7 +45,7 @@ def add(parent,tag,**attrs):
 doc=xml.Element('Wix',xmlns='http://schemas.microsoft.com/wix/2006/wi')
 name='Apotek Pahala Desktop'
 family='3B331C70-756D-4433-AC58-3A82EFB83B2E'
-prod=add(doc,'Product',Id='*',Name=name,Language='1033',Version='1.9.0',Manufacturer='Tim Capstone Apotek Pahala',UpgradeCode=family)
+prod=add(doc,'Product',Id='*',Name=name,Language='1033',Version=version,Manufacturer='Tim Capstone Apotek Pahala',UpgradeCode=family)
 add(prod,'Package',InstallerVersion='500',Compressed='yes',InstallScope='perUser',InstallPrivileges='limited',Platform='x64')
 add(prod,'MajorUpgrade',AllowSameVersionUpgrades='yes',DowngradeErrorMessage='Versi lebih baru sudah terpasang.')
 add(prod,'MediaTemplate',EmbedCab='yes',CompressionLevel='low')
@@ -64,5 +84,5 @@ for loc in (menu,desktop):
     add(cmp,'Shortcut',Id=key+'Link',Name=name,Target=r'[INSTALLDIR]ApotekPahala.exe',WorkingDirectory='INSTALLDIR',Icon='apotek.ico')
 xml.ElementTree(doc).write('install.wxs',encoding='utf-8',xml_declaration=True)
 subprocess.run([r'wix\candle.exe','-nologo','-arch','x64','install.wxs'],check=True)
-subprocess.run([r'wix\light.exe','-nologo','-sval','-spdb','-out',str(release/'ApotekPahala-1.9.0-x64.msi'),'install.wixobj'],check=True)
+subprocess.run([r'wix\light.exe','-nologo','-sval','-spdb','-out',str(release/f'ApotekPahala-{version}-x64.msi'),'install.wixobj'],check=True)
 

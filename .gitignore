@@ -78,3 +78,7 @@ review_start.py
 *.msi
 *.exe
 *.ini
+/audit_lengkap.json
+/audit_2025*.json
+*.parquet
+*.cbm

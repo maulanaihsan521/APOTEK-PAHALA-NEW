@@ -64,6 +64,7 @@ class MedicineBase(BaseModel):
     category: str = "Umum"
     unit: str = "Strip"
     price: float = Field(ge=0)
+    cost_price: float = Field(default=0, ge=0, allow_inf_nan=False)
     min_stock: int = Field(default=0, ge=0)
     safety_stock: int = Field(default=0, ge=0)
     lead_time_days: int = Field(default=7, ge=0, le=365)
@@ -82,6 +83,7 @@ class MedicineUpdate(BaseModel):
     category: str | None = None
     unit: str | None = None
     price: float | None = Field(default=None, ge=0)
+    cost_price: float | None = Field(default=None, ge=0, allow_inf_nan=False)
     min_stock: int | None = Field(default=None, ge=0)
     safety_stock: int | None = Field(default=None, ge=0)
     lead_time_days: int | None = Field(default=None, ge=0, le=365)
@@ -215,6 +217,7 @@ class ProcurementEditItem(BaseModel):
 
 
 class ProcurementCreate(BaseModel):
+    forecast_source: Literal["weekly", "live", "fixed"] = "weekly"
     period_weeks: int = Field(default=4, ge=1, le=12)
     notes: str | None = None
 
@@ -222,6 +225,7 @@ class ProcurementCreate(BaseModel):
 class ProcurementSimulation(BaseModel):
     """Asumsi sementara; nilai kosong memakai pengaturan pengadaan aktif."""
 
+    forecast_source: Literal["weekly", "live", "fixed"] = "weekly"
     period_weeks: int | None = Field(default=None, ge=1, le=12)
     lead_time_days: int | None = Field(default=None, ge=0, le=365)
     safety_stock_days: int | None = Field(default=None, ge=0, le=365)
