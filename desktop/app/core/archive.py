@@ -111,6 +111,15 @@ def process(kind,paths,update=lambda _:None,previous=None):
     """Gunakan kembali salinan internal ketika menambah file ke analisis tersimpan."""
     paths = list(map(Path,paths))
     title = ", ".join(p.name for p in paths)[:150]
+    from app.core.daily import SOURCE, check_folder
+    if kind == "ai" and len(paths)>1 and any(path.name.casefold()==SOURCE.casefold() and path.is_dir() for path in paths):
+        raise ValueError("Pilih Data Penjualan Perhari saja, terpisah dari sumber lain.")
+    is_daily = (kind == "ai" and len(paths) == 1 and title.casefold() == SOURCE.casefold()
+                and paths[0].is_dir())
+    if is_daily:
+        if previous is not None:
+            raise ValueError("Gunakan Pilih folder agar unggahan harian tetap terpisah.")
+        check_folder(paths[0])
     members = []
     with closing(_open()) as db, db:
         db.execute("BEGIN IMMEDIATE")
@@ -127,6 +136,8 @@ def process(kind,paths,update=lambda _:None,previous=None):
             old = db.execute("SELECT title FROM history WHERE id=? AND kind='ai'",(previous,)).fetchone()
             if not old or kind!="ai":
                 raise ValueError("Unggahan sebelumnya tidak tersedia.")
+            if old[0].casefold() == SOURCE.casefold():
+                raise ValueError("Tambahkan berkas KZ ke folder sumber, lalu pilih kembali folder tersebut.")
             title = (old[0]+" + "+title)[:200]
         if kind=="ai":
             data = analyze(paths,update,remember,_members(db,previous) if previous else ())
@@ -134,6 +145,11 @@ def process(kind,paths,update=lambda _:None,previous=None):
             data = scan(paths[0],remember)
         else:
             raise ValueError("Jenis unggahan belum dikenal.")
+        if is_daily and (any(k not in {"Kasir", "Salinan identik"} for k in data["counts"]) or
+                         any(t["kind"] != "Kasir" for t in data["items"])):
+            raise ValueError("Unggahan harian tidak disimpan. Periksa format setiap berkas KZ.")
+        if is_daily:
+            data["items"].sort(key=lambda row: ("pred" not in row, -sum(row.get("pred", [])), row["code"]))
         if not data["items"] or not members:
             db.rollback()
             return data,None

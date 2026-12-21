@@ -253,12 +253,18 @@ def source_selector(parent):
     if getattr(parent, "is_admin", False):
         box.addItem("CatBoost · latih dari transaksi aktif", "live")
         box.addItem("CatBoost 2026 · prorata mulai besok", "fixed")
-        if not fixed_weeks():
+        from app.core import daily
+        daily_only = daily.selected() is not None
+        if daily_only:
+            idx = box.findData("fixed")
+            box.setItemText(idx, "Paket eksternal · nonaktif pada sumber harian")
+            box.model().item(idx).setEnabled(False)
+        elif not fixed_weeks():
             idx = box.findData("fixed")
             box.setItemText(idx, "CatBoost 2026 · di luar periode")
             box.model().item(idx).setEnabled(False)
         source = ((getattr(parent, "_current", None) or {}).get("assumptions") or {}).get("forecast_source")
-        if source == "live" or (source == "fixed" and fixed_weeks()):
+        if source == "live" or (source == "fixed" and not daily_only and fixed_weeks()):
             box.setCurrentIndex(box.findData(source))
     box.setToolTip("Aktif memakai sedikitnya 24 pekan hingga kemarin. Paket 2026 perlu kode yang sama. Periksa satuan dan pesanan berjalan.")
     return box

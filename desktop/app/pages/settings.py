@@ -523,10 +523,9 @@ class SettingsPage(PageBase):
             SectionHeader("Sumber & Metode Data", "Asal data dan batas penggunaan hasil model.", "database")
         )
         source_text = QLabel(
-            "Data permintaan berasal dari penjualan kasir harian (KZ) Apotek Pahala, "
-            "dipadukan data cuaca Open-Meteo. Model prediksi dipilih otomatis per obat. "
-            "Hasil prediksi adalah estimasi model, bukan kepastian, dan sebaiknya "
-            "dipadukan dengan pertimbangan apoteker."
+            "Pilih folder Data Penjualan Perhari di Analisis AI untuk membatasi ringkasan dan "
+            "proyeksi CatBoost pada transaksi KZ. Cuaca, stok dan berkas lain tidak ikut dihitung. "
+            "Periksa satuan barang dan stok fisik sebelum membuat keputusan pengadaan."
         )
         source_text.setObjectName("Muted")
         source_text.setWordWrap(True)

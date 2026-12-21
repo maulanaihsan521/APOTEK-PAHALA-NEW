@@ -404,6 +404,23 @@ class DashboardPage(PageBase):
             return
         from app.core import monthly
         try:
+            from app.core import daily
+            entry = daily.selected()
+            if entry:
+                try:
+                    stamp = (entry, entry.path.stat().st_mtime_ns)
+                    if self.monthly_stamp == stamp:
+                        return
+                    result = daily.load(entry)
+                    self.monthly_summary.set_message(
+                        f"Data Penjualan Perhari   •   CatBoost 2026   •   {number(entry.items)} kode   •   "
+                        f"{number(result['total'])} unit diproyeksikan   •   tanpa data stok dan cuaca", "info")
+                    self.monthly_stamp = stamp
+                except (OSError, ValueError, KeyError, TypeError):
+                    self.monthly_stamp = None
+                    self.monthly_summary.set_message(
+                        "Data Penjualan Perhari · Buka proyeksi untuk melatih CatBoost hanya dari unggahan ini.", "info")
+                return
             stamp = monthly.location().stat().st_mtime_ns
             if self.monthly_stamp == stamp:
                 return
@@ -416,7 +433,7 @@ class DashboardPage(PageBase):
             self.monthly_stamp = None
             self.monthly_summary.set_message("Proyeksi bulanan 2026 · Buka paket model final untuk memulai.", "info")
         except Exception:
-            self.monthly_summary.set_message("Buka ulang paket model untuk memulihkan proyeksi bulanan.", "warning")
+            self.monthly_summary.set_message("Sumber belum dapat diperiksa. Muat ulang Ringkasan.", "warning")
 
     def open_auto(self,paths=(),mode=None):
         if not self.can_upload:return
@@ -496,6 +513,11 @@ class DashboardPage(PageBase):
                     self.source.setItemData(self.source.count()-1,title,Qt.ItemDataRole.ToolTipRole)
                 self.source.setCurrentIndex(self.source.findData(selected))
                 self.source_row.setVisible(bool(choices))
+            if not source and selected.startswith("ai:"):
+                from app.core import daily
+                if daily.selected(selected):
+                    PREFS.dashboard_source = selected
+                    self.refresh_monthly()
             self._apply(data,serial)
         self.runner.submit(
             read,done,
@@ -517,11 +539,15 @@ class DashboardPage(PageBase):
         for section in (self.chart_card,self.prediction_card,self.top_card):
             section.setVisible(sales_visible)
         self.activity_card.setVisible(not upload)
+        from app.core.daily import SOURCE
+        daily_only = bool(upload and upload.get("title", "").casefold() == SOURCE.casefold())
+        self.stock_card.setVisible(not daily_only)
         self.kpi_revenue.title.setText("Nilai penjualan" if upload else "Nilai Permintaan")
         self.kpi_demand.title.setText("Penjualan bersih" if upload else "Total Permintaan")
         self.kpi_priority.title.setText("Barang terdata" if upload else "Obat Prioritas")
         self.kpi_priority.icon_box.set_icon("boxes" if upload else "triangle-alert")
-        self.kpi_mape.title.setText("Barang diprediksi" if upload else "Akurasi Indikatif")
+        self.kpi_mape.title.setText("Prediksi mingguan" if daily_only else
+                                    "Barang diprediksi" if upload else "Akurasi Indikatif")
         self.stock_header.subtitle.setText("Opname terakhir per barang." if upload else "Ringkasan status stok seluruh obat aktif.")
         self.next_route = "sales"
         self.next_action.setText("Buka penjualan  →")

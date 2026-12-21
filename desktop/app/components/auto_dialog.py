@@ -205,7 +205,10 @@ class AutoDialog(QDialog):
         for b in (self.choose,self.folder,self.add):
             b.setEnabled(True)
         self.history.setEnabled(True)
-        self.add.setEnabled(bool(self.entry))
+        from app.core import daily
+        pinned = self.entry and daily.selected("ai:" + str(self.entry))
+        self.add.setEnabled(bool(self.entry) and not pinned)
+        self.add.setToolTip("Pilih ulang folder harian untuk memuat berkas KZ baru." if pinned else "")
         if self.cancel.is_set() and not self.entry:
             self.data = None
             self.refresh()
@@ -230,6 +233,9 @@ class AutoDialog(QDialog):
             self.history.status.setText("Tidak ada data untuk disimpan")
         self.data = data
         items,files = data["items"],data["files"]
+        from app.core import daily
+        if self.entry and daily.selected("ai:" + str(self.entry)):
+            items.sort(key=lambda row: ("pred" not in row, -sum(row.get("pred", [])), row["code"]))
         preds = [r for r in items if "pred" in r]
         skipped = sum(1 for f in files if f[1] not in ("Kasir","Penjualan","Mingguan","Pembelian","Stok","Indeks NTX","Salinan identik","Katalog"))
         self.summary.setText(f"{fmt(len(preds))} prediksi  ·  {fmt(len(items))} barang  ·  {fmt(sum(f[2] for f in files))} baris terbaca  ·  {fmt(sum(f[4] for f in files))} duplikat  ·  {fmt(skipped)} sumber tak terbaca")

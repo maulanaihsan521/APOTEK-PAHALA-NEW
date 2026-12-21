@@ -82,3 +82,14 @@ review_start.py
 /audit_2025*.json
 *.parquet
 *.cbm
+
+# Hasil pelatihan harian disimpan di profil lokal.
+*.npz
+/Data Penjualan Perhari/
+model_2024.json
+model_2025.json
+model_2026.json
+ringkasan.json
+**/Data Penjualan Perhari/
+*.sqlite3
+*.sqlite3-*

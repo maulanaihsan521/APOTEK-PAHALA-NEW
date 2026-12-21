@@ -1,10 +1,20 @@
-# Apotek Pahala Desktop 2.0.1
+# Apotek Pahala Desktop 2.1.0
 
-Aplikasi Windows untuk mengelola stok apotek dan memprediksi permintaan obat. Antarmuka desktop memakai PySide6, layanan lokal memakai FastAPI dan SQLite, dan proyeksi bulanan memakai ADI–CV², K-Means serta Residual CatBoost. Analisis mingguan tetap tersedia secara terpisah.
+Aplikasi Windows x64 untuk meninjau penjualan apotek, simulasi mingguan, dan proyeksi bulanan per kode barang. Antarmuka PySide6 dan layanan FastAPI berjalan di komputer pengguna.
 
-## Proyeksi final 2026
+## Menampilkan hasil dari Data Penjualan Perhari
 
-Masuk sebagai admin, lalu buka **Ringkasan → Buka proyeksi → Buka ZIP model**. Pilih **paket_pengolahan_model.zip**. Hasil disimpan lokal dan tersedia saat membuka kembali menu Prediksi Permintaan. Lihat [rincian model dan validasi](MODEL_BULANAN.md).
+1. Masuk sebagai admin dan buka **Ringkasan**. Jika unggahan **Data Penjualan Perhari** sudah tersedia, pilih unggahan itu pada **Sumber ringkasan**. Tidak perlu mengimpor ulang hanya untuk membaca hasil.
+2. Jika belum ada, buka **Analisis AI → Pilih folder**. Pilih satu folder bernama **Data Penjualan Perhari** yang berisi berkas kasir KZ. Subfolder diperiksa otomatis.
+3. Tunggu pemrosesan selesai. Periksa nama sumber, tanggal terakhir, dan jumlah kode. Kembali ke **Ringkasan → Buka proyeksi**. Aplikasi menjalankan pelatihan saat panel pertama kali dibuka jika hasilnya belum tersimpan.
+4. Bandingkan **Aktual 2025** dan **Proyeksi 2026** untuk bulan yang sama. Pilih **Ekspor CSV** untuk menyimpan hasil sesuai filter.
+
+Selama unggahan harian dipilih, model bulanan tidak memuat paket ZIP lama, basis transaksi operasional, data cuaca, pembelian, stok, atau katalog lain. Untuk memperbarui arsip gunakan **Pilih folder** kembali. Jangan gabungkan unggahan ini melalui **Tambah file**. Aplikasi mengingat sumber yang terakhir dipilih.
+
+- [Langkah penggunaan dan pemecahan masalah](Panduan_Analisis_AI.md)
+- [Batas waktu, metode, pengujian dan audit mandiri](MODEL_BULANAN.md)
+
+Proyeksi ini ditujukan untuk tahun 2026 dengan arsip yang berakhir 31 Desember 2025. Pengukuran galat menggunakan data tahun uji, terpisah dari proyeksi 2026. Nilai dalam satuan kasir tidak langsung menyatakan jumlah yang harus dipesan.
 
 ## Menjalankan dari kode sumber
 
@@ -16,43 +26,15 @@ py -3.14 -m venv .venv
 .\.venv\Scripts\python.exe bootstrap.py
 ```
 
-Tutup aplikasi Apotek Pahala Desktop yang sudah berjalan sebelum membuka versi dari kode sumber. Keduanya memakai profil Windows yang sama di `%LOCALAPPDATA%\ApotekPahalaDesktop\Data`. Pada profil baru, buat kata sandi admin melalui layar pengaturan awal. Koneksi internet diperlukan untuk pembaruan cuaca BMKG.
+Tutup aplikasi Apotek Pahala Desktop yang sudah berjalan sebelum membuka versi dari kode sumber. Keduanya memakai profil Windows yang sama di `%LOCALAPPDATA%\ApotekPahalaDesktop\Data`. Pada profil baru, buat kata sandi admin melalui layar pengaturan awal. Pengolahan KZ dan proyeksi dapat berjalan tanpa koneksi internet.
 
-## Mencoba analisis otomatis
+## Berkas profil dan cadangan
 
-Dasbor admin mengikuti unggahan yang selesai diolah atau dibuka dari riwayat. Gunakan **Sumber ringkasan** untuk berpindah antara Analisis AI, Detail DBF dan Data operasional. Aplikasi mengingat pilihan setelah ditutup. Tampilan unggahan mengikuti tanggal penjualan terakhir dalam arsip. Tanda bintang menunjukkan pekan terakhir yang belum lengkap. Dasbor menampilkan nilai penjualan hanya jika data nominal tersedia untuk seluruh transaksi yang dihitung.
+Pada instalasi biasa, riwayat berada di `%LOCALAPPDATA%\ApotekPahalaDesktop\Data\unggahan.sqlite3`. Hasil bulanan terikat pada unggahan di subfolder `harian`. Tutup aplikasi sebelum mencadangkan profil. Simpan profil dan laporan ekspor di lokasi privat.
 
-Masuk sebagai admin, buka **Ringkasan → Analisis AI**, lalu pilih file atau folder. Aplikasi membaca penjualan, pembelian, stok dan katalog. Sertakan tabel DBF saat memilih indeks NTX. Prediksi empat pekan tersedia jika riwayat penjualan memenuhi syarat. Lihat [panduan analisis](Panduan_Analisis_AI.md) untuk format kolom, batas pembacaan dan cara menafsirkan periode hasil.
+## Fungsi di luar pengolahan harian
 
-Untuk menjalankan jendela analisis saja dengan file pilihan, gunakan contoh berikut dan sesuaikan lokasi sumber.
-
-```powershell
-.\.venv\Scripts\python.exe Buka_Analisis_AI.pyw "D:\Data\Penjualan.csv"
-```
-
-Skrip pintasan `.cmd` membutuhkan runtime portabel di `work\app\runtime`. Gunakan perintah Python di atas untuk salinan baru dari GitHub.
-
-## Impor data dan arsip DBF
-
-**Ringkasan → Impor data** menyimpan otomatis baris valid dari CSV, XLS atau XLSX ke database operasional. Batas unggah 15 MB dan 50.000 baris. Impor master obat sebelum mengimpor transaksi atau stok yang memerlukan kode obat tersebut. Gunakan ID transaksi yang stabil untuk mencegah duplikasi. Jika jenis data ambigu, periksa pemetaan dan pilih **Simpan data**. Untuk selalu meninjau satu unggahan, matikan centang simpan otomatis sebelum memilih file. **Riwayat impor** menampilkan hingga 30 impor terakhir.
-
-**Analisis AI** dan **Detail DBF** menyimpan sumber terbaca beserta hasilnya ke riwayat lokal. Saat halaman dibuka kembali, aplikasi memuat hasil terbaru. Riwayat ini terpisah dari stok dan transaksi aktif. Gunakan **Tambah file** untuk melanjutkan analisis dari salinan internal.
-
-Riwayat versi terpasang berada di `%LOCALAPPDATA%\ApotekPahalaDesktop\Data\unggahan.sqlite3`. Berkas tersebut memuat data apotek. Saat memindahkan profil, tutup aplikasi dan sertakan berkas ini dalam cadangan terpisah dari database operasional. Pintasan mandiri memakai riwayat sendiri di folder `work`.
-
-## Simulasi asumsi pengadaan
-
-Untuk mencoba tanpa menyentuh stok, buka **Prediksi Permintaan → Bulanan · CatBoost 2026**, pilih satu bulan, klik produk, lalu isi **Stok fisik** di bawah grafik. Periksa satuan, waktu tunggu, dan hari cadangan. Simulasi ini memakai harga beli paket dan kebutuhan satu bulan penuh.
-
-Untuk membuat usulan dari data operasional, buka **Rekomendasi Pengadaan → Simulasi Asumsi**. Admin dapat memilih prediksi mingguan tersimpan, menggunakan prorata proyeksi bulanan 2026, atau melatih CatBoost dari transaksi aktif. Pilih periode, tinjau obat yang terlewat dan periksa biaya yang belum lengkap. **Kembalikan ke asumsi aktif** mengembalikan waktu tunggu, hari pengaman dan pembulatan. Simulasi tidak mengubah pengaturan atau membuat pesanan.
-
-**Buat Rekomendasi** menghitung ulang draf dengan pengaturan aktif. Pilih ulang sumber dan durasi yang diinginkan. Pastikan kode dan satuan cocok, harga beli per satuan sudah diisi di **Manajemen Stok**, dan saldo sesuai hasil opname. Untuk stok nol, catat tanggal opname agar sumber CatBoost bisa membedakan obat habis dari master yang baru dibuat. Biaya hanya meliputi harga beli positif. Lihat [sumber, persyaratan dan audit](MODEL_BULANAN.md).
-
-## Penerimaan barang pengadaan
-
-Rekomendasi berstatus **Disetujui** dapat diterima barangnya oleh Admin melalui tombol **Terima Barang** pada halaman **Pengadaan**. Jendela penerimaan mengisi otomatis jumlah sisa setiap item; ubah jumlah bila barang datang sebagian, atau gunakan **Kosongkan** lalu isi hanya item yang benar-benar datang. Penerimaan dapat dicatat beberapa kali sampai seluruh item lengkap.
-
-Setiap penyimpanan menambah stok fisik dan stok sistem obat sesuai jumlah yang diterima, mencatat mutasi stok bertipe **Penerimaan pengadaan** beserta kode penerimaan (`KODE-R01`, `KODE-R02`, …), dan menyimpan riwayat penerimaan pada rincian rekomendasi. Status rekomendasi berubah menjadi **Diterima sebagian** atau **Diterima lengkap**. Jumlah yang melebihi sisa item dan penerimaan ulang atas rekomendasi yang sudah lengkap ditolak tanpa mengubah stok. Rekomendasi yang sudah disetujui atau diterima tidak dapat dibatalkan maupun diubah jumlah finalnya. Petugas hanya dapat melihat kemajuan penerimaan.
+Impor transaksi operasional, katalog, pengadaan, cuaca, dan dukungan arsip model lama tetap tersedia sebagai fungsi terpisah. Fitur tersebut tidak diperlukan untuk menjalankan proyeksi dari penjualan harian. Peralihan ke sumber lain mengubah konteks tampilan. Periksa nama sumber saat kembali ke analisis harian.
 
 ## Pengujian
 
@@ -70,6 +52,6 @@ Jalankan kedua kelompok tes secara terpisah karena masing-masing memakai paket P
 - `mobile-web/dist/` memuat hasil kompilasi antarmuka web yang tersedia di proyek ini.
 - `packaging/` memuat skrip pembuatan MSI untuk Windows x64. Skrip memerlukan Python embeddable di `work/embed`, WiX dengan Candle dan Light di `work/wix`, serta kompilator C# .NET Framework. Jalankan `packaging/runtime.py` sebelum `packaging/build.py`.
 
-Setelah MSI terbentuk, jalankan `python packaging/build_setup.py rilis/ApotekPahala-2.0.1-x64.msi` untuk membuat pemasang EXE dengan logo aplikasi.
+Setelah MSI terbentuk, jalankan `python packaging/build_setup.py rilis/ApotekPahala-2.1.0-x64.msi` untuk membuat pemasang EXE dengan logo aplikasi.
 
 Data apotek, arsip kasir, profil pengguna, berkas rahasia, hasil prediksi dan paket instalasi disimpan terpisah. Gunakan data yang diizinkan untuk pengujian dan periksa perubahan dengan `git status` sebelum mengirim commit.

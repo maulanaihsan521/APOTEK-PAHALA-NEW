@@ -1,68 +1,49 @@
-# Proyeksi permintaan obat 2026
+# Proyeksi dari satu sumber kasir
 
-Aplikasi desktop 2.0.1 memakai model final dari `paket_pengolahan_model.zip` untuk memproyeksikan permintaan setiap produk pada Januari–Desember 2026. Estimasi modal hanya mencakup produk dengan harga beli positif. Aplikasi menampilkan jumlah produk tanpa harga agar pengguna dapat menilai kelengkapan estimasi.
+## Cakupan
 
-## Membuka dan membaca hasil
+Versi 2.1.0 mengenali unggahan **Analisis AI** dari folder bernama **Data Penjualan Perhari**. Berkas KZ berstruktur DBF dibaca secara lokal. Nama dan kuantitas berasal dari transaksi dalam unggahan. Tidak ada penggabungan dengan data induk barang, cuaca, stok, pembelian, ZIP pemodelan, atau riwayat unggahan lain. Fungsi operasional apotek tetap terpisah.
 
-1. Masuk sebagai admin. Buka **Ringkasan → Buka proyeksi** atau **Prediksi Permintaan → Bulanan · CatBoost 2026**.
-2. Pada komputer baru, pilih **Buka ZIP model** dan pilih paket asli. Bisa juga seret satu ZIP model ke halaman Ringkasan. Tunggu sampai aplikasi menyatakan hasil cocok dan tersimpan.
-3. Pilih bulan atau **Setahun penuh**. Cari kode atau nama produk, kemudian pilih klaster jika perlu. Total permintaan dan modal mengikuti seluruh hasil filter, termasuk halaman tabel lain.
-4. Pilih satu baris untuk membandingkan penjualan aktual 2025 dengan proyeksi pada bulan yang sama di 2026. **Ekspor CSV** menyimpan satu baris per produk per bulan. Kolom modal kosong berarti harga belum tersedia.
-5. Gunakan **Hitung ulang** untuk memproses ulang model yang tersimpan. Aplikasi dapat dibuka kembali tanpa ZIP sumber.
+Pemilihan sumber dilakukan di Ringkasan. Identitas isi berkas mengikat hasil model dengan unggahan. Apabila identitas berbeda atau kolom wajib tidak lengkap, perhitungan harus diperiksa kembali. Aplikasi tidak menggantinya dengan model lama. Lihat [panduan pengguna](Panduan_Analisis_AI.md).
 
-Proyeksi tetap memakai data hingga Desember 2025. Transaksi baru, cuaca BMKG, dan perubahan saldo tidak mengubah angka pada paket ini. Pengelola bisa memilih sumber transaksi aktif saat menghitung kebutuhan pengadaan.
+## Aturan pembentukan data
 
-## Dari proyeksi ke pengadaan
+- Abaikan salinan identik dan catatan transaksi ganda. Gunakan tanggal internal kasir, bukan nama berkas.
+- Jumlahkan penjualan berkode TR dan kurangi retur berkode RT untuk setiap hari dan kode. Pertahankan jumlah bersih pada audit. Batasi nilai bulanan negatif menjadi nol saat pemodelan.
+- Tanggal yang seluruhnya tidak memiliki transaksi sah bukan bukti bahwa toko tutup. Untuk menghitung profil, satu hari teramati memiliki sedikitnya satu transaksi sah di apotek.
+- ADI membagi jumlah hari teramati dengan jumlah hari berpenjualan bersih positif per kode. CV² menggunakan kuadrat dari rasio simpangan baku sampel terhadap rata-rata kuantitas positif. Satu pengamatan positif diberi CV² nol. Kode tanpa hari positif ditandai terpisah.
+- Batas ADI 1,32 dan CV² 0,49 merujuk pada [Syntetos, Boylan, dan Croston (2005), hlm. 499–500](https://doi.org/10.1057/palgrave.jors.2601841). Nilai tepat di batas masuk sisi tinggi. Penghitungan berdasarkan hari kasir teramati adalah pilihan implementasi.
 
-- **Simulasi per obat** tersedia setelah memilih satu bulan dan satu produk. Masukkan stok fisik dalam satuan penjualan. Aplikasi membagi kebutuhan satu bulan dengan jumlah hari kalender. Kebutuhan selama waktu tunggu dan hari cadangan masing-masing dibulatkan ke atas, ditambahkan ke kebutuhan sebulan, lalu dikurangi stok fisik. Batas bawah nol. Asumsi stok kembali kosong saat produk berganti. Harga untuk simulasi ini berasal dari paket.
-- **CatBoost 2026 · prorata mulai besok** memakai jumlah unit bulat pada berkas acuan yang telah diverifikasi di komputer layanan. Untuk setiap bulan yang dilalui, kalikan proyeksi bulan tersebut dengan jumlah hari terpilih dan bagi dengan jumlah hari kalender bulan itu. Jumlahkan semua bagian. Sistem hanya menerima periode yang seluruhnya berada di 2026 dan kode yang sama persis. Saat tidak ada lagi tujuh hari tersisa, gunakan transaksi aktif atau tinjau simulasi per bulan.
-- **CatBoost · latih dari transaksi aktif** melatih ulang satu model gabungan ketika admin meminta simulasi atau draf. Model mingguan ini terpisah dari model final. Penghitungan dimulai hari ini dengan riwayat paling banyak 104 blok tujuh hari yang berakhir kemarin. Sejak blok pertama dengan penjualan positif harus tersedia sedikitnya 24 blok, termasuk penjualan dalam empat blok terakhir. Hari tanpa penjualan dianggap nol. Verifikasi kelengkapan data karena jeda ekspor kasir juga dapat terbaca sebagai nol.
-- Fitur mingguan mencakup penjualan 1, 2 dan 4 pekan sebelumnya, rata-rata 4, 8 dan 12 pekan, EWMA serta jumlah pekan dengan penjualan positif dalam 12 pekan terakhir. Model mempelajari residual terhadap EWMA, memakai 80 iterasi, kedalaman 5, laju belajar 0,08 dan fungsi kerugian MAE. Bila residual atau masukan konstan, gunakan EWMA ditambah median residual. Prediksi rekursif dibatasi pada nilai nonnegatif. Hasil uji model tahunan tidak mengukur kinerja model mingguan ini.
-- Untuk kedua sumber CatBoost, hanya obat aktif di luar data demo yang memiliki saldo fisik positif atau tanggal opname yang disertakan. Periksa satuan dan pesanan berjalan secara manual. Unggahan arsip tetap di riwayat lokal. Gunakan **Impor data** untuk master, stok dan transaksi operasional.
-- **Simulasi Asumsi** membandingkan usulan dengan pengaturan aktif. **Buat Rekomendasi** menyimpan draf dengan pengaturan aktif. Keduanya menambahkan kebutuhan waktu tunggu serta hari pengaman, memperhitungkan stok fisik dan batas minimum, lalu membulatkan ke atas sesuai kelipatan pembelian. Biaya dihitung dari harga beli aktif dan ditandai belum lengkap jika harga kosong. Stok berubah saat barang diterima dan dicatat.
+| ADI | CV² < 0,49 | CV² ≥ 0,49 |
+|---|---|---|
+| < 1,32 | Smooth | Erratic |
+| ≥ 1,32 | Intermittent | Lumpy |
 
-## Cara perhitungan
+## Model bulanan
 
-- Model final menggunakan riwayat Agustus 2017–Desember 2025. Aplikasi mengambil 24 bulan terakhir untuk memulai perhitungan rekursif. Setiap produk mempunyai deret tersendiri.
-- Aplikasi membaca segmentasi yang sudah dihitung oleh penyusun paket. ADI mengukur rata-rata selang permintaan, sedangkan CV² mengukur keragaman kuantitas relatif terhadap rata-rata. K-Means mengelompokkan produk berdasarkan perputaran cepat, sedang atau musiman, dan lambat.
-- CatBoost menggunakan 28 fitur dalam urutan metadata paket. Fitur mencakup riwayat penjualan 1, 2, 3 dan 12 bulan lalu, rata-rata bergerak 3, 6 dan 12 bulan, tren, pola stok, kalender, dan klimatologi bulanan Banjarnegara. Nilai masukan untuk stok masuk dan harga beli mengikuti posisi Desember 2025.
-- Setiap bulan, aplikasi menghitung rata-rata bergerak eksponensial (EWMA) dengan bobot 0,5, menambahkan koreksi residual dari CatBoost, lalu menerapkan faktor 1,025 sesuai paket. Prediksi minimum nol. Perhitungan bulan berikutnya memakai angka sebelum pembulatan. Tabel menampilkan unit bulat.
-- Estimasi modal mengalikan prediksi unit bulat dengan harga beli terakhir per kode dari segmentasi. Kode produk menjadi kunci pencocokan. Nama dari master membantu melengkapi label generik.
+K-Means mengelompokkan profil berdasarkan ADI, CV², dan kuantitas positif per hari teramati setelah transformasi logaritma satu ditambah nilai dan pembakuan. Tiga kelompok diurutkan menurut rata-rata volume harian. Untuk setiap bulan pelatihan, hanya kode dan profil yang telah tersedia sebelum bulan itu yang boleh digunakan.
 
-## Pemeriksaan dan batas evaluasi
+Model memakai 18 fitur, meliputi tiga kategori (kode, pola, kelompok), tiga ukuran profil, tiga representasi bulan, empat kuantitas terdahulu (1, 2, 3 dan 12 bulan), tiga rata-rata bergerak (3, 6 dan 12 bulan), rasio 3 terhadap 12, dan EWMA. Jika rata-rata 12 bulan nol, rasio ditetapkan satu. EWMA menggunakan bobot 0,5 dan jendela awal paling banyak 24 bulan.
 
-Hasil perhitungan dari `residual_catboost_final.cbm` cocok dengan seluruh 44.220 pasangan produk dan bulan dalam `proyeksi_2026_final.parquet`. Aplikasi juga memeriksa modal per pasangan dengan toleransi Rp0,005. Kecocokan ini menguji kesesuaian implementasi. Pengukuran akurasi 2026 memerlukan data penjualan aktual 2026.
+CatBoost mempelajari selisih aktual terhadap EWMA. Parameter yang digunakan ialah MAE, 350 iterasi, kedalaman 6, laju belajar 0,04, regularisasi L2 sebesar 12 dan benih acak 42. Prakiraan dihitung dengan rumus `maks(0, 1,025 × (EWMA + koreksi))`. Faktor 1,025 merupakan asumsi tetap rancangan. Efek tersendiri faktor tersebut belum diukur.
 
-| Indikator | Nilai dari metadata paket |
-| --- | ---: |
-| MAE 2025 | 7,18 unit |
-| RMSE 2025 | 31,92 unit |
-| WMAPE 2025 | 27,46% |
-| RAE 2025 | 16,35% |
-| R² 2025 | 0,9593 |
-| Silhouette K-Means | 0,3646 |
+Setiap pengujian membekukan profil pada akhir tahun latih. Setelah Januari, model memperbarui riwayat dengan prediksinya sendiri tanpa pembulatan. Evaluasi membandingkan 12 bulan hasil dengan penjualan aktual untuk kode yang sudah dikenal pada tanggal batas. Rata-rata tiga bulan, EWMA, dan metode musiman diuji pada pasangan yang sama. Kode baru dilaporkan di luar metrik. Pengujian 2024 dan 2025 memakai batas 31 Desember 2023 dan 31 Desember 2024. Proyeksi 2026 memakai arsip sampai 31 Desember 2025. Versi ini tidak menggeser tahun sasaran secara otomatis.
 
-Metrik di atas berasal dari paket. Segmentasi memakai data hingga akhir 2025, sehingga ada risiko informasi periode uji masuk ke dalam fitur. Metrik tersebut juga berbeda dari uji dua belas bulan dengan satu titik awal.
+## Audit terpisah
 
-## Mengulang uji dari akhir 2024
-
-Jalankan dari akar proyek menggunakan ZIP asli tepercaya. Salinan tersimpan aplikasi hanya berisi bagian paket yang diperlukan saat penggunaan.
+Gunakan Python dengan dependensi dalam `requirements.txt`. Pilih direktori hasil baru di luar sumber. Contoh berikut menggunakan lokasi yang harus disesuaikan dengan komputer masing-masing.
 
 ```powershell
-.\.venv\Scripts\python.exe audit_2025.py "$HOME\Downloads\paket_pengolahan_model.zip" "$HOME\Downloads\audit_lengkap.json"
+.\.venv\Scripts\python.exe audit_harian.py "D:\Apotek\Data Penjualan Perhari" "D:\Hasil\AuditHarian"
 ```
 
-Skrip membentuk ulang populasi produk, ADI, CV², harga beli, klaster dan klimatologi menggunakan data hingga Desember 2024. Profil produk serta klimatologi disusun sekali pada batas pelatihan. Stok masuk dan harga acuan selama prakiraan mengikuti bulan terakhir. Prediksi Januari hingga Desember 2025 dihitung rekursif sebelum dibandingkan dengan transaksi aktual. Kode baru pada 2025 dikeluarkan. Hasil mencakup MAE, RMSE, WMAPE agregat dan WMAPE tiap bulan untuk CatBoost, model tanpa lima fitur cuaca, EWMA serta acuan musiman. WMAPE tahunan adalah jumlah galat absolut dibagi total penjualan aktual dan dikalikan 100. Satu tahun uji belum cukup untuk menyimpulkan manfaat cuaca pada tahun lain.
+Tambahkan `--periksa-saja` untuk memeriksa sumber dan ringkasan tanpa pelatihan model bulanan. Skrip menggunakan profil sementara, tidak membaca data operasional aplikasi, dan menolak berkas selain KZ. Untuk audit lengkap, keluaran mencakup daftar sidik berkas, ringkasan transaksi, metrik 2024 dan 2025, serta CSV proyeksi 2026. Tidak ada berkas pemasang, data apotek, atau model terlatih yang perlu disalin ke repositori.
 
-## Penyimpanan dan pengujian
+## Komponen
 
-Pemasang tidak menyertakan data apotek. Aplikasi memeriksa SHA-256 tujuh berkas yang diperlukan, mengabaikan skrip dan model pickle dalam arsip, lalu menyimpan berkas terpilih dan hasil perhitungan ke `%LOCALAPPDATA%\ApotekPahalaDesktop\Data\models\bulanan-2026.zip`. Salinan sebelumnya baru diganti setelah seluruh pemeriksaan berhasil. Simpan arsip dan CSV secara privat. Paket model lain memerlukan verifikasi versi dan pembaruan daftar berkas di `desktop/app/core/monthly.py`.
+- `desktop/app/core/archive.py` memeriksa unggahan, mengendalikan penambahan berkas, dan menyimpan hasil.
+- `desktop/app/core/daily.py` membaca ulang sumber terpilih, memeriksa identitas, dan mengekspor hasil.
+- `desktop/app/core/daily_fit.py` menyiapkan panel, membentuk fitur, melatih model, dan menghitung galat.
+- `desktop/tests/test_daily21.py` menguji pembatasan sumber dan pemuatan ulang.
 
-Untuk menjalankan pengujian integrasi pada lingkungan pengembangan yang sudah memuat dependensi aplikasi dan pytest, jalankan dari akar repositori.
-
-```powershell
-$env:APOTEK_TEST_PACKAGE = "$HOME\Downloads\paket_pengolahan_model.zip"
-.\.venv\Scripts\python.exe -m pytest desktop/tests/test_monthly19.py -q
-```
-
-Tes integrasi menggunakan direktori sementara dan dilewati jika variabel paket belum ditetapkan.
+Skrip `audit_2025.py` versi terdahulu menggunakan paket model terpisah. Skrip itu tidak dipakai dalam audit harian ini.

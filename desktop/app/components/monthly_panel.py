@@ -9,7 +9,7 @@ from PySide6.QtWidgets import (QComboBox, QFileDialog, QHBoxLayout, QLabel, QLin
                                QProgressBar, QVBoxLayout, QWidget)
 from app.components.charts import TrendChart
 from app.components.widgets import Card, ResponsiveCardRow, SectionHeader, StatTile, Table, ThemedButton
-from app.core import monthly
+from app.core import monthly, daily as daily_source
 from app.core.config import MONTHS_ID, MONTHS_ID_LONG
 from app.core.utils import number, rupiah
 from app.pages.common import PageNotice
@@ -27,6 +27,8 @@ class MonthlyPanel(QWidget):
         self.page = 0
         self.busy = False
         self.stamp = None
+        self.entry = None
+        self.requested = set()
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(12)
@@ -34,7 +36,7 @@ class MonthlyPanel(QWidget):
         self.choose.clicked.connect(self.select)
         self.recalc = ThemedButton("Hitung ulang", "outline", "refresh-cw", compact=True)
         self.recalc.setEnabled(False)
-        self.recalc.clicked.connect(lambda: self.import_file(monthly.location()))
+        self.recalc.clicked.connect(self.recalculate)
         head = Card(padding=14, spacing=8)
         line = QHBoxLayout()
         line.addWidget(SectionHeader("Proyeksi 2026", "ADI–CV²  ·  K-Means  ·  Residual CatBoost", "brain"), 1)
@@ -136,10 +138,70 @@ class MonthlyPanel(QWidget):
         self.search.textChanged.connect(lambda: self.delay.start())
         self.table.currentCellChanged.connect(self.select_row)
 
+    def recalculate(self):
+        if self.busy:
+            return
+        current = daily_source.selected()
+        if current != self.entry:
+            self.on_show()
+            return
+        if not current:
+            self.import_file(monthly.location())
+            return
+        self.busy = True
+        self.recalc.setEnabled(False)
+        self.progress.show()
+        self.notice.show_message("Melatih dan menguji CatBoost dari arsip harian. Proses ini memerlukan beberapa menit.", "info")
+
+        def ready(data):
+            if daily_source.selected() == current:
+                self.apply(data)
+                self.installed.emit()
+                self.notice.show_message("Proyeksi tersimpan dan terikat pada unggahan harian ini.", "info")
+
+        def done():
+            self.finished()
+            if current != daily_source.selected():
+                self.on_show()
+
+        self.runner.submit(lambda: daily_source.recalculate(current), ready, self.failed, done)
+
+    def set_source(self, entry):
+        self.entry = entry
+        self.stamp = self.data = None
+        self.rows = []
+        self.results.hide()
+        self.choose.setVisible(not entry)
+        self.recalc.setEnabled(bool(entry))
+        self.group.setItemText(2, "Sedang" if entry else monthly.CLUSTERS[1])
+        self.table.horizontalHeaderItem(5).setText("Aktual 2025" if entry else "Modal (Rp)")
+        self.capital.title.setText("Aktual 2025" if entry else "Estimasi modal")
+        self.total.title.setText("Proyeksi 2026" if entry else "Permintaan")
+        self.table.horizontalHeaderItem(4).setText("Proyeksi" if entry else "Unit")
+
     def on_show(self):
         if self.busy:
             return
         try:
+            entry = daily_source.selected()
+            if entry != self.entry:
+                self.set_source(entry)
+            if entry:
+                try:
+                    stamp = entry.path.stat().st_mtime_ns
+                    if stamp != self.stamp:
+                        self.apply(daily_source.load(entry))
+                except FileNotFoundError:
+                    self.set_source(entry)
+                    if entry not in self.requested and self.runner is not None:
+                        self.requested.add(entry)
+                        self.recalculate()
+                    else:
+                        self.notice.show_message("Data Penjualan Perhari · " + daily_source.REDO, "info")
+                except (OSError, ValueError, KeyError, TypeError):
+                    self.set_source(entry)
+                    self.notice.show_message("Data Penjualan Perhari · " + daily_source.REDO, "info")
+                return
             stamp = monthly.location().stat().st_mtime_ns
             if stamp != self.stamp:
                 self.apply(monthly.load())
@@ -155,6 +217,8 @@ class MonthlyPanel(QWidget):
             self.notice.show_message("Hasil tersimpan tidak terbaca. Buka kembali ZIP model asli.", "warning")
 
     def select(self):
+        if daily_source.selected():
+            return
         path, _ = QFileDialog.getOpenFileName(self, "Pilih paket model final", str(Path.home() / "Downloads"), "Model bulanan (*.zip)")
         if path:
             self.import_file(path)
@@ -163,6 +227,11 @@ class MonthlyPanel(QWidget):
         if self.busy:
             return
         self.busy = True
+        if daily_source.selected():
+            self.busy = False
+            self.on_show()
+            self.notice.show_message("Sumber harian aktif. Pilih sumber lain di Ringkasan untuk membuka ZIP model.", "warning")
+            return
         self.choose.setEnabled(False)
         self.recalc.setEnabled(False)
         self.progress.show()
@@ -170,21 +239,38 @@ class MonthlyPanel(QWidget):
         self.runner.submit(lambda: monthly.install(path), self.imported, self.failed, self.finished)
 
     def failed(self, message, status):
-        self.notice.show_message("Impor gagal. " + message[:205], "danger")
+        prefix = "Pelatihan harian gagal. " if self.entry else "Impor gagal. "
+        self.notice.show_message(prefix + message[:205], "danger")
 
     def finished(self):
         self.busy = False
         self.progress.hide()
         self.choose.setEnabled(True)
-        self.recalc.setEnabled(bool(self.data))
+        self.recalc.setEnabled(bool(self.entry or self.data))
 
     def imported(self, data):
+        if daily_source.selected():
+            self.on_show()
+            return
         self.apply(data)
         self.installed.emit()
         self.notice.show_message("Seluruh proyeksi cocok dengan paket final dan sudah tersimpan di komputer ini.", "info")
 
     def apply(self, data):
         self.data = data
+        if self.entry:
+            self.stamp = self.entry.path.stat().st_mtime_ns
+            self.results.show()
+            m = data["metrics"]
+            self.notice.show_message(
+                f"Data Penjualan Perhari · {number(data['rows'])} baris hingga 31 Des 2025 · "
+                f"WMAPE uji 2025 {number(m['wmape'], 2)}% · Hanya transaksi kasir", "info")
+            self.info.setText(
+                f"Uji 2025 · {number(data['samples'])} pasangan kode dan bulan · MAE {number(m['mae'],2)} · "
+                f"RMSE {number(m['rmse'],2)}. Proyeksi dalam satuan kasir. Periksa satuan sebelum memesan. "
+                "Stok, harga beli, cuaca dan unggahan lain tidak dipakai.")
+            self.refresh()
+            return
         self.stamp = monthly.location().stat().st_mtime_ns
         self.results.show()
         self.notice.clear()
@@ -207,14 +293,19 @@ class MonthlyPanel(QWidget):
         query = self.search.text().strip().casefold()
         self.rows = monthly.filtered(self.data, query, cluster, month)
         n = len(self.rows)
-        missing = sum(p["price"] <= 0 for p, qty in self.rows)
-        capital = sum(p["price"] * qty for p, qty in self.rows if p["price"] > 0)
+
         label = self.period.currentText() if month else "Januari–Desember 2026"
         self.count.set_value(number(n), self.group.currentText())
         self.total.set_value(number(sum(q for _, q in self.rows)) + " unit", label)
-        self.capital.set_value(rupiah(capital) if n > missing else "—",
-                               f"{number(missing)} produk tanpa harga" if missing else "Harga beli dari paket")
-        self.heading.setText("Kebutuhan obat  ·  " + label)
+        if self.entry:
+            actual = sum(p["actual"][month-1] if month else sum(p["actual"]) for p, _ in self.rows)
+            self.capital.set_value(number(actual, 2), "Periode yang sama pada 2025")
+        else:
+            missing = sum(p["price"] <= 0 for p, qty in self.rows)
+            capital = sum(p["price"] * qty for p, qty in self.rows if p["price"] > 0)
+            self.capital.set_value(rupiah(capital) if n > missing else "—",
+                                   f"{number(missing)} produk tanpa harga" if missing else "Harga beli dari paket")
+        self.heading.setText(("Proyeksi penjualan  ·  " if self.entry else "Kebutuhan obat  ·  ") + label)
         self.export.setEnabled(bool(n))
         self.show_page(0)
 
@@ -225,9 +316,19 @@ class MonthlyPanel(QWidget):
         self.table.blockSignals(True)
         self.table.setRowCount(0)
         self.table.setRowCount(len(rows))
+        if self.entry and len(rows) < 7:
+            self.table.setFixedHeight(58 + 35 * max(1, len(rows)))
+        else:
+            self.table.setMaximumHeight(16777215)
+            self.table.setMinimumHeight(315)
         for r, (p, qty) in enumerate(rows):
-            values = [p["code"], p["name"], monthly.CLUSTERS[p["cluster"]], p["pattern"],
-                      number(qty), number(qty * p["price"]) if p["price"] > 0 else "—"]
+            if self.entry:
+                month = self.period.currentIndex()
+                last = number(p["actual"][month-1] if month else sum(p["actual"]), 2)
+            else:
+                last = number(qty * p["price"]) if p["price"] > 0 else "—"
+            groups = daily_source.CLUSTERS if self.entry else monthly.CLUSTERS
+            values = [p["code"], p["name"], groups[p["cluster"]], p["pattern"], number(qty), last]
             for col, value in enumerate(values):
                 align = Qt.AlignmentFlag.AlignRight if col >= 4 else Qt.AlignmentFlag.AlignLeft
                 self.table.add_item(r, col, value, align, bold=col == 4)
@@ -245,8 +346,9 @@ class MonthlyPanel(QWidget):
             return
         p, _ = self.rows[self.page * self.size + row]
         self.title.setText(f"{p['name']}  ·  {p['code']}  ·  {number(sum(p['units']))} unit pada 2026")
-        self.desc.setText(f"Pola jual {p['pattern']}  ·  ADI {number(p['adi'], 2)}  ·  CV² {number(p['cv2'], 2)}  ·  "
-                          f"Pola stok {p['supply']}  ·  Harga beli {rupiah(p['price'], 2) if p['price'] > 0 else 'tidak tersedia'}")
+        note = ("Sumber tunggal · Data Penjualan Perhari" if self.entry else
+                f"Pola stok {p['supply']}  ·  Harga beli {rupiah(p['price'], 2) if p['price'] > 0 else 'tidak tersedia'}")
+        self.desc.setText(f"Pola jual {p['pattern']}  ·  ADI {number(p['adi'], 2)}  ·  CV² {number(p['cv2'], 2)}  ·  {note}")
         self.chart.set_data(list(MONTHS_ID.values()), p["actual"], p["units"])
 
         self.stock.setValue(-1)
@@ -254,6 +356,10 @@ class MonthlyPanel(QWidget):
 
     def preview(self, *_):
         month = self.period.currentIndex()
+        if self.entry:
+            self.plan_box.hide()
+            self.plan_note.setText("Satuan kemasan dan stok fisik belum terverifikasi. Angka ini bukan jumlah pesanan.")
+            return
         self.plan_box.setVisible(bool(month))
         if not month:
             self.plan_note.setText("Pilih satu bulan untuk menyimulasikan pembelian dengan stok fisik.")
@@ -271,10 +377,15 @@ class MonthlyPanel(QWidget):
                                "Periksa pesanan berjalan. Stok dan draf tidak berubah.")
 
     def save_csv(self):
-        path, _ = QFileDialog.getSaveFileName(self, "Simpan proyeksi sesuai filter", "Proyeksi_2026.csv", "CSV (*.csv)")
+        filename = "Proyeksi_Harian_2026.csv" if self.entry else "Proyeksi_2026.csv"
+        path, _ = QFileDialog.getSaveFileName(self, "Simpan proyeksi sesuai filter", filename, "CSV (*.csv)")
         if path:
             try:
-                monthly.export_csv(path, self.rows, self.period.currentIndex())
-                self.notice.show_message("Ekspor CSV selesai.", "info")
+                if daily_source.selected() != self.entry:
+                    self.on_show()
+                    return
+                export = daily_source.export_csv if self.entry else monthly.export_csv
+                export(path, self.rows, self.period.currentIndex())
+                self.notice.show_message("Ekspor CSV selesai." + (" Sumber · Data Penjualan Perhari" if self.entry else ""), "info")
             except OSError as error:
                 self.notice.show_message(str(error), "danger")

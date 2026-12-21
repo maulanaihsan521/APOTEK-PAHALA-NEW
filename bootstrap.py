@@ -111,6 +111,10 @@ def main():
     os.chdir(ROOT)
     db=configure()
     sys.path.insert(0,str(ROOT/"desktop"))
+    from app.core.daily import selected
+    # Sumber harian tidak memerlukan unduhan prakiraan dari luar aplikasi.
+    if selected():
+        os.environ["APOTEK_BMKG_AUTO"] = "0"
     import run
     from PySide6.QtCore import QLockFile
     from PySide6.QtWidgets import QApplication, QMessageBox

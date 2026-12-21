@@ -72,9 +72,10 @@ class PredictionPage(PageBase):
         if user.get("role") == "admin":
             from app.components.monthly_panel import MonthlyPanel
             from app.core.monthly import location
+            from app.core import daily
             self.mode = SegmentedControl([("monthly", "Bulanan · CatBoost 2026"),
                                           ("weekly", "Mingguan · transaksi aktif")],
-                                         "monthly" if location().exists() else "weekly")
+                                         "monthly" if daily.selected() or location().exists() else "weekly")
             self.body.addWidget(self.mode)
             self.monthly = MonthlyPanel(runner, self)
             self.weekly = QWidget()
@@ -83,6 +84,7 @@ class PredictionPage(PageBase):
             weekly_layout.setSpacing(14)
             self.body.addWidget(self.monthly)
             self.body.addWidget(self.weekly)
+            self._last_daily_source = daily.selected()
             self.mode.changed.connect(self.change_mode)
             self.monthly.setVisible(self.mode.value() == "monthly")
             self.weekly.setVisible(self.mode.value() == "weekly")
@@ -337,6 +339,15 @@ class PredictionPage(PageBase):
             self.on_show()
 
     def on_show(self) -> None:
+        if self.monthly is not None:
+            from app.core import daily
+            current = daily.selected()
+            if current != self._last_daily_source:
+                self._last_daily_source = current
+                if current and self.mode.value() != "monthly":
+                    self.mode.set_value("monthly")
+                    self.monthly.show()
+                    self.weekly.hide()
         if self.monthly is not None and self.mode.value() == "monthly":
             self.monthly.on_show()
             return

@@ -65,15 +65,15 @@ class HeroPanel(QFrame):
         layout.addWidget(divider)
         layout.addSpacing(20)
 
-        tagline = QLabel("Keputusan persediaan yang lebih tepat,\nberbasis permintaan historis dan cuaca.")
+        tagline = QLabel("Dari transaksi kasir harian\nke proyeksi penjualan bulanan.")
         tagline.setStyleSheet("color: rgba(255,255,255,0.90); font-size: 18px; font-weight: 600; line-height: 1.5;")
         layout.addWidget(tagline)
         layout.addSpacing(22)
 
         for icon_name, text in (
-            ("brain", "Pemilihan model prediksi otomatis per obat"),
-            ("cloud-rain", "Data penjualan kasir harian dipadukan faktor cuaca Open-Meteo"),
-            ("clipboard-check", "Rekomendasi pengadaan yang transparan dan dapat diaudit"),
+            ("brain", "Proyeksi bulanan dan simulasi empat pekan"),
+            ("folder-open", "Arsip tiap unggahan tersimpan terpisah di komputer ini"),
+            ("clipboard-check", "Perbandingan penjualan aktual dan proyeksi per kode"),
         ):
             row = QHBoxLayout()
             row.setSpacing(10)
@@ -102,7 +102,7 @@ class HeroPanel(QFrame):
         demo_title.setStyleSheet("color: #8FE3C8; font-size: 11px; font-weight: 800; letter-spacing: 1.4px;")
         demo_layout.addWidget(demo_title)
         demo_text = QLabel(
-            "Berdasarkan data penjualan kasir harian (KZ) dan cuaca Open-Meteo. "
+            "Mode Data Penjualan Perhari hanya memakai transaksi kasir harian (KZ). "
             "Hasil prediksi tetap perlu ditinjau apoteker."
         )
         demo_text.setWordWrap(True)

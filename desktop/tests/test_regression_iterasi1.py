@@ -260,7 +260,8 @@ class LoginCleanTest(unittest.TestCase):
         self.assertNotIn("AKUN " + "BAWAAN", joined)
         # Narasi generasi terkini, bukan estimasi opname.
         self.assertIn("kasir harian (KZ)", joined)
-        self.assertIn("Open-Meteo", joined)
+        self.assertIn("Data Penjualan Perhari hanya memakai transaksi kasir harian (KZ)", joined)
+        self.assertNotIn("Open-Meteo", joined)
         self.assertNotIn("bukan transaksi kasir", joined)
         self.assertNotIn("stok opname", joined)
 
