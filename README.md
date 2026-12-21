@@ -1,57 +1,87 @@
-# Apotek Pahala Desktop 2.1.0
+<p align="center">
+  <img src="desktop/app/assets/logo.png" width="92" alt="Logo Apotek Pahala">
+</p>
 
-Aplikasi Windows x64 untuk meninjau penjualan apotek, simulasi mingguan, dan proyeksi bulanan per kode barang. Antarmuka PySide6 dan layanan FastAPI berjalan di komputer pengguna.
+# Apotek Pahala Desktop
 
-## Menampilkan hasil dari Data Penjualan Perhari
+**Versi 2.1.0 untuk Windows x64** · Proyek Capstone Sistem Informasi, Universitas Telkom
 
-1. Masuk sebagai admin dan buka **Ringkasan**. Jika unggahan **Data Penjualan Perhari** sudah tersedia, pilih unggahan itu pada **Sumber ringkasan**. Tidak perlu mengimpor ulang hanya untuk membaca hasil.
-2. Jika belum ada, buka **Analisis AI → Pilih folder**. Pilih satu folder bernama **Data Penjualan Perhari** yang berisi berkas kasir KZ. Subfolder diperiksa otomatis.
-3. Tunggu pemrosesan selesai. Periksa nama sumber, tanggal terakhir, dan jumlah kode. Kembali ke **Ringkasan → Buka proyeksi**. Aplikasi menjalankan pelatihan saat panel pertama kali dibuka jika hasilnya belum tersimpan.
-4. Bandingkan **Aktual 2025** dan **Proyeksi 2026** untuk bulan yang sama. Pilih **Ekspor CSV** untuk menyimpan hasil sesuai filter.
+Apotek Pahala membantu pengelola apotek memeriksa penjualan bersih tiap obat dan memperkirakan permintaan untuk perencanaan stok. Pilih folder kasir sekali, lalu buka kembali hasilnya dari **Ringkasan**. Aplikasi menyimpan riwayat di komputer pengguna dan dapat mengolah penjualan tanpa koneksi internet.
 
-Selama unggahan harian dipilih, model bulanan tidak memuat paket ZIP lama, basis transaksi operasional, data cuaca, pembelian, stok, atau katalog lain. Untuk memperbarui arsip gunakan **Pilih folder** kembali. Jangan gabungkan unggahan ini melalui **Tambah file**. Aplikasi mengingat sumber yang terakhir dipilih.
+[Panduan penggunaan](Panduan_Analisis_AI.md) · [Metode dan evaluasi](MODEL_BULANAN.md) · [Jalankan dari kode sumber](#jalankan-dari-kode-sumber)
 
-- [Langkah penggunaan dan pemecahan masalah](Panduan_Analisis_AI.md)
-- [Batas waktu, metode, pengujian dan audit mandiri](MODEL_BULANAN.md)
+## Apa yang bisa diperiksa?
 
-Proyeksi ini ditujukan untuk tahun 2026 dengan arsip yang berakhir 31 Desember 2025. Pengukuran galat menggunakan data tahun uji, terpisah dari proyeksi 2026. Nilai dalam satuan kasir tidak langsung menyatakan jumlah yang harus dipesan.
+| Pertanyaan | Fitur | Hasil |
+| --- | --- | --- |
+| Berapa banyak barang yang terjual? | Ringkasan | Penjualan setelah retur, tren mingguan, dan periode transaksi yang dipilih. |
+| Barang mana yang memiliki cukup riwayat untuk diprediksi? | Analisis AI | Simulasi empat pekan dengan Extra Trees untuk kode yang memenuhi syarat. |
+| Bagaimana permintaan tiap bulan dibandingkan dengan tahun sebelumnya? | Proyeksi bulanan | Perbandingan aktual 2025 dengan proyeksi 2026 per kode, kelompok perputaran, dan pola penjualan. |
+| Angka mana yang perlu ditinjau lebih lanjut? | Pencarian dan ekspor CSV | Daftar barang sesuai filter kode, nama, kelompok, atau bulan untuk diperiksa bersama pengelola. |
 
-## Menjalankan dari kode sumber
+## Mulai dari folder kasir
 
-Gunakan PowerShell pada Windows x64 dengan Python 3.14 dan Git. Jalankan perintah berikut dari folder repositori.
+1. Masuk sebagai admin. Dari **Ringkasan**, buka **Analisis AI → Pilih folder** dan pilih satu folder bernama `Data Penjualan Perhari`. Aplikasi membaca berkas KZ berstruktur DBF di dalam folder dan subfoldernya.
+2. Setelah pengolahan selesai, periksa jumlah kode, catatan duplikat, dan tanggal transaksi terakhir. Aplikasi menyimpan salinan berkas yang dipakai beserta hasil analisis.
+3. Kembali ke **Ringkasan**. Pada **Sumber ringkasan**, pilih unggahan yang ingin diperiksa. Jika ada beberapa unggahan bernama sama, gunakan waktu unggah untuk membedakannya.
+4. Klik **Buka proyeksi**. Saat pertama kali dibuka, aplikasi menghitung hasil yang belum tersedia. Pada kunjungan berikutnya, aplikasi memuat hasil yang sesuai dengan unggahan aktif.
+5. Cari satu kode barang dan pilih bulan untuk membandingkan dua tahun. Gunakan **Ekspor CSV** untuk menyimpan tampilan sesuai filter.
+
+**Jika isi folder berubah**, gunakan **Pilih folder** kembali. Tombol **Hitung ulang** memakai salinan yang sudah tersimpan. Aplikasi membatasi unggahan harian ke satu sumber sehingga **Tambah file** tidak dapat digunakan untuk mencampur arsip.
+
+## Cara membaca prakiraan
+
+Analisis penjualan harian hanya memakai transaksi dari folder yang dipilih. Fitur stok, pengadaan, impor operasional, informasi cuaca BMKG, dan dukungan paket model lama tersedia secara terpisah. Data dari fitur tersebut tidak masuk ke perhitungan proyeksi KZ.
+
+- **Empat pekan.** Extra Trees memakai hingga 104 pekan lengkap. Kode perlu memiliki riwayat minimal 16 pekan, penjualan positif pada sedikitnya 6 dari 16 pekan terakhir, dan aktivitas dalam 4 pekan terakhir.
+- **Dua belas bulan.** CatBoost mengoreksi prakiraan awal EWMA. Aplikasi menampilkan pola penjualan berdasarkan ADI dan CV² serta kelompok perputaran berdasarkan K-Means. Versi ini memproyeksikan Januari–Desember 2026 dari riwayat yang dimulai sebelum 2022 dan berakhir pada 31 Desember 2025. Tahun sasaran tetap.
+- **Evaluasi.** [Audit penjualan harian](MODEL_BULANAN.md#audit-terpisah) membandingkan CatBoost, EWMA, rerata tiga bulan, dan metode musiman pada tahun uji 2024 dan 2025. Galat historis diukur dengan WMAPE, MAE, dan RMSE.
+
+Jangan menjumlahkan simulasi mingguan dengan proyeksi bulanan karena periodenya dapat bertumpang tindih. Sebelum memesan barang, periksa satuan kemasan, stok fisik, pesanan yang masih berjalan, dan waktu tunggu pemasok.
+
+## Jalankan dari kode sumber
+
+Siapkan Windows x64, Git, dan Python 3.14. Tutup Apotek Pahala Desktop yang sedang berjalan karena versi terpasang dan versi kode sumber menggunakan profil Windows yang sama.
 
 ```powershell
+git clone https://github.com/maulanaihsan521/APOTEK-PAHALA-NEW.git
+Set-Location APOTEK-PAHALA-NEW
 py -3.14 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 .\.venv\Scripts\python.exe bootstrap.py
 ```
 
-Tutup aplikasi Apotek Pahala Desktop yang sudah berjalan sebelum membuka versi dari kode sumber. Keduanya memakai profil Windows yang sama di `%LOCALAPPDATA%\ApotekPahalaDesktop\Data`. Pada profil baru, buat kata sandi admin melalui layar pengaturan awal. Pengolahan KZ dan proyeksi dapat berjalan tanpa koneksi internet.
+Pada profil baru, buat kata sandi admin melalui layar penyiapan awal. Data kasir dan model terlatih tidak disertakan dalam repositori. Gunakan berkas yang diizinkan untuk pengujian.
 
-## Berkas profil dan cadangan
+### Penyimpanan dan cadangan
 
-Pada instalasi biasa, riwayat berada di `%LOCALAPPDATA%\ApotekPahalaDesktop\Data\unggahan.sqlite3`. Hasil bulanan terikat pada unggahan di subfolder `harian`. Tutup aplikasi sebelum mencadangkan profil. Simpan profil dan laporan ekspor di lokasi privat.
+Tutup aplikasi sebelum mencadangkan folder `%LOCALAPPDATA%\ApotekPahalaDesktop\Data`. Simpan salinan profil dan hasil ekspor di lokasi privat.
 
-## Fungsi di luar pengolahan harian
+| Lokasi dalam profil | Isi |
+| --- | --- |
+| `apotek.db` | Basis data operasional untuk transaksi, stok, dan pengadaan. |
+| `unggahan.sqlite3` | Riwayat analisis dan salinan berkas yang berkontribusi pada unggahan. |
+| `harian/` | Hasil proyeksi bulanan dalam format JSON yang dikenali berdasarkan sidik unggahan. |
 
-Impor transaksi operasional, katalog, pengadaan, cuaca, dan dukungan arsip model lama tetap tersedia sebagai fungsi terpisah. Fitur tersebut tidak diperlukan untuk menjalankan proyeksi dari penjualan harian. Peralihan ke sumber lain mengubah konteks tampilan. Periksa nama sumber saat kembali ke analisis harian.
+## Pengembangan
 
-## Pengujian
+[Antarmuka PySide6](desktop/) dan [layanan FastAPI](backend/) berjalan pada komputer pengguna. Folder [mobile-web/dist](mobile-web/dist/) memuat hasil kompilasi antarmuka web. Kode [pengolahan harian](desktop/app/core/daily.py), [pelatihan model](desktop/app/core/daily_fit.py), dan [penyimpanan arsip](desktop/app/core/archive.py) berada di aplikasi desktop.
 
-Jalankan kedua kelompok tes secara terpisah karena masing-masing memakai paket Python bernama `app`.
+### Pengujian
+
+Jalankan kedua kelompok pengujian dalam proses terpisah dari direktori repositori. Masing-masing menggunakan paket Python bernama `app`.
 
 ```powershell
 .\.venv\Scripts\python.exe -m pytest -q desktop/tests
 .\.venv\Scripts\python.exe -m pytest -q backend/tests
 ```
 
-## Isi proyek
+### Pembuatan installer Windows
 
-- `desktop/` memuat antarmuka, pembaca file dan analisis lokal.
-- `backend/` memuat API, pengelolaan data, cuaca, prediksi dan laporan.
-- `mobile-web/dist/` memuat hasil kompilasi antarmuka web yang tersedia di proyek ini.
-- `packaging/` memuat skrip pembuatan MSI untuk Windows x64. Skrip memerlukan Python embeddable di `work/embed`, WiX dengan Candle dan Light di `work/wix`, serta kompilator C# .NET Framework. Jalankan `packaging/runtime.py` sebelum `packaging/build.py`.
+Siapkan Python embeddable di `work/embed`, WiX dengan Candle dan Light di `work/wix`, serta kompilator C# .NET Framework. Jalankan [skrip pengemasan](packaging/) secara berurutan untuk membuat MSI dan installer EXE berlogo Apotek Pahala.
 
-Setelah MSI terbentuk, jalankan `python packaging/build_setup.py rilis/ApotekPahala-2.1.0-x64.msi` untuk membuat pemasang EXE dengan logo aplikasi.
-
-Data apotek, arsip kasir, profil pengguna, berkas rahasia, hasil prediksi dan paket instalasi disimpan terpisah. Gunakan data yang diizinkan untuk pengujian dan periksa perubahan dengan `git status` sebelum mengirim commit.
+```powershell
+.\.venv\Scripts\python.exe packaging/runtime.py
+.\.venv\Scripts\python.exe packaging/build.py
+.\.venv\Scripts\python.exe packaging/build_setup.py rilis/ApotekPahala-2.1.0-x64.msi
+```
