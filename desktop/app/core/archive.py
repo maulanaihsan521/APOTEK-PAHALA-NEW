@@ -58,6 +58,30 @@ def restore(kind,key):
     raise ValueError("Riwayat tidak ditemukan. Pilih unggahan lain.")
 
 
+def clear_all():
+    """Hapus seluruh riwayat unggahan lokal dan cache proyeksi hariannya."""
+    path = archive_path()
+    if path.exists():
+        with closing(sqlite3.connect(path,timeout=30)) as db:
+            tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            for table in ("history","members","sources","dashboard_cache"):
+                if table in tables:
+                    db.execute(f"DELETE FROM {table}")
+            db.commit()
+        try:
+            with closing(sqlite3.connect(path,timeout=30)) as db:
+                db.execute("VACUUM")
+        except sqlite3.Error:
+            pass
+    harian_dir = path.parent/"harian"
+    if harian_dir.is_dir():
+        for cached in harian_dir.glob("*.json"):
+            try:
+                cached.unlink()
+            except OSError:
+                pass
+
+
 def _members(db,key):
     for name,raw in db.execute(
             "SELECT m.name,s.raw FROM members m JOIN sources s ON m.digest=s.digest "

@@ -108,8 +108,9 @@ class FolderDialog(QDialog):
         folder=QFileDialog.getExistingDirectory(self,"Pilih DATA APOTEK PAHALA")
         if folder:self.load(folder)
 
-    def load(self,folder,restore_key=None):
+    def load(self,folder,restore_key=None,notify=False):
         if self.busy:return
+        self._notify_parent = bool(notify or folder)
         self.busy=True
         self.history.setEnabled(False)
         self.history.status.setText("Membuka riwayat…" if restore_key else "Memproses…")
@@ -123,8 +124,10 @@ class FolderDialog(QDialog):
         self.info.set_message("Membaca file DBF lokal. Berkas asli tetap utuh.","info")
         def ok(result):
             data,key=result
+            notify = getattr(self,"_notify_parent",False)
+            self._notify_parent = False
             self.history.reload(key)
-            if key:self.entry_ready.emit(key)
+            if key and notify:self.entry_ready.emit(key)
             self.data=data
             c=data["counts"]
             rows=data["items"]

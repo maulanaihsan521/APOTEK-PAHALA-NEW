@@ -153,6 +153,7 @@ class DashboardPage(PageBase):
     monthly_requested = Signal(str)
     navigate = Signal(str)
     period_changed = Signal(dict)
+    sync_uploaded = Signal(str, int)
 
     def __init__(self, api, runner, user: dict, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -177,6 +178,9 @@ class DashboardPage(PageBase):
         quick.setSpacing(7)
         self.can_upload = user.get("role")=="admin"
         if self.can_upload:
+            self.sync_banner = InlineBanner("", "info")
+            self.sync_banner.hide()
+            self.body.addWidget(self.sync_banner)
             action = link_button("Buka proyeksi  →", lambda: self.monthly_requested.emit(""))
             self.monthly_summary = InlineBanner("", "info", action)
             self.body.addWidget(self.monthly_summary)
@@ -202,6 +206,10 @@ class DashboardPage(PageBase):
             self.upload_button.clicked.connect(lambda:self.open_upload())
             self.upload_button.setToolTip("Unggah Excel atau CSV. Baris valid otomatis masuk ke database.")
             quick.addWidget(self.upload_button)
+            self.sync_button = ThemedButton("Sinkronkan data", "outline", "database-backup", compact=True)
+            self.sync_button.clicked.connect(lambda: self.sync_uploaded.emit("latest", 0))
+            self.sync_button.setToolTip("Salin unggahan terbaru ke menu Penjualan, Stok, Cuaca, Pengadaan, dan Laporan")
+            quick.addWidget(self.sync_button)
             self.dbf_button = ThemedButton("Detail DBF","outline","file-spreadsheet",compact=True)
             self.dbf_button.clicked.connect(lambda:self.open_dbf())
             quick.addWidget(self.dbf_button)
@@ -388,11 +396,15 @@ class DashboardPage(PageBase):
         dialog.exec()
         dialog.deleteLater()
 
+    def _entry_uploaded(self, kind, key):
+        self._switch(f"{kind}:{key}")
+        self.sync_uploaded.emit(kind, int(key))
+
     def open_dbf(self, folder=None):
         if not self.can_upload:return
         from app.components.dbf_dialog import FolderDialog
         dialog=FolderDialog(self)
-        dialog.entry_ready.connect(lambda key:self._switch(f"dbf:{key}"))
+        dialog.entry_ready.connect(lambda key:self._entry_uploaded("dbf",key))
         if folder:dialog.load(folder)
         elif self._data.get("upload",{}).get("kind")=="dbf":
             dialog.load(None,self._data["upload"]["id"])
@@ -445,7 +457,7 @@ class DashboardPage(PageBase):
         from app.components.auto_dialog import AutoDialog
         dialog=AutoDialog(self)
         dialog.monthly_requested.connect(self.monthly_requested.emit)
-        dialog.entry_ready.connect(lambda key:self._switch(f"ai:{key}"))
+        dialog.entry_ready.connect(lambda key:self._entry_uploaded("ai",key))
         dialog.initial_mode=mode
         if paths:dialog.load(paths)
         elif self._data.get("upload",{}).get("kind")=="ai":
@@ -497,9 +509,20 @@ class DashboardPage(PageBase):
                         choices.append((saved,f"{kind}:{key}",f"{label}  ·  {title}  ·  {number(count)} barang  ·  {format_date(saved[:10])}"))
                 choices.sort(reverse=True)
                 if choices and source!="active":
-                    chosen=next((item for item in choices if item[1]==source),choices[0])
+                    chosen=next((item for item in choices if item[1]==source),None)
+                    if chosen is None and source:
+                        # Sumber arsip yang tersimpan sudah tidak ada lagi.
+                        data=self.api.get("/dashboard/overview",params={"weeks":length},timeout=45)
+                        return data,choices,"active"
+                    chosen = chosen or choices[0]
                     kind,key = chosen[1].split(":")
-                    return dashboard(kind,int(key),length),choices,chosen[1]
+                    data = dashboard(kind,int(key),length)
+                    try:
+                        acts = self.api.get("/activities",params={"page_size":6},timeout=15)
+                        data["activities"] = acts.get("items",[])
+                    except Exception:
+                        data.setdefault("activities",[])
+                    return data,choices,chosen[1]
             return self.api.get("/dashboard/overview",params={"weeks":length},timeout=45),choices,"active"
 
         def done(result):
@@ -518,6 +541,8 @@ class DashboardPage(PageBase):
                 if daily.selected(selected):
                     PREFS.dashboard_source = selected
                     self.refresh_monthly()
+            elif selected == "active" and source not in ("", "active"):
+                PREFS.dashboard_source = "active"
             self._apply(data,serial)
         self.runner.submit(
             read,done,
@@ -538,10 +563,13 @@ class DashboardPage(PageBase):
         sales_visible = not upload or bool(data.get("trend"))
         for section in (self.chart_card,self.prediction_card,self.top_card):
             section.setVisible(sales_visible)
-        self.activity_card.setVisible(not upload)
+        self.activity_card.setVisible(True)
         from app.core.daily import SOURCE
         daily_only = bool(upload and upload.get("title", "").casefold() == SOURCE.casefold())
-        self.stock_card.setVisible(not daily_only)
+        stock_info = data.get("stock", {})
+        self.stock_card.setVisible(
+            not (daily_only and stock_info.get("missing", 0) == stock_info.get("total", 0))
+        )
         self.kpi_revenue.title.setText("Nilai penjualan" if upload else "Nilai Permintaan")
         self.kpi_demand.title.setText("Penjualan bersih" if upload else "Total Permintaan")
         self.kpi_priority.title.setText("Barang terdata" if upload else "Obat Prioritas")
@@ -619,6 +647,8 @@ class DashboardPage(PageBase):
                 self.freshness.set_message(f"Data historis sampai {end_label}. Prakiraan ini merupakan simulasi untuk periode setelah arsip.","warning")
                 self.freshness.show()
         elif expired:
+            self.next_route = "prediction"
+            self.next_action.setText("Buka prediksi  →")
             self.freshness.set_message(
                 f"Prakiraan berakhir {format_date(last)}. Perbarui penjualan dan latih ulang model sebelum pengadaan.",
                 "warning",
@@ -630,7 +660,17 @@ class DashboardPage(PageBase):
             self.freshness.set_message("Mulai dengan menambahkan obat di Manajemen Stok, lalu catat penjualan.", "info")
             self.freshness.show()
         elif "last_sale" in period and not period["last_sale"]:
+            self.next_route = "sales"
+            self.next_action.setText("Buka penjualan  →")
             self.freshness.set_message("Belum ada transaksi. Impor data penjualan untuk memulai.", "info")
+            self.freshness.show()
+        elif not weeks:
+            self.next_route = "prediction"
+            self.next_action.setText("Buka prediksi  →")
+            self.freshness.set_message(
+                summary.get("insight") or "Belum ada prakiraan untuk data terbaru. Jalankan prediksi terlebih dahulu.",
+                "info",
+            )
             self.freshness.show()
         for index, (label, value) in enumerate(self.prediction_rows):
             if index < len(weeks):

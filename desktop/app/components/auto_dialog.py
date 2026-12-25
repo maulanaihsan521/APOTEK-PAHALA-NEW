@@ -150,9 +150,12 @@ class AutoDialog(QDialog):
         if folder:
             self.load([folder])
 
-    def load(self,paths,append=False,restore_key=None):
+    def load(self,paths,append=False,restore_key=None,notify=False):
         if self.busy or (not paths and not restore_key):
             return
+        # Hanya unggahan baru atau permintaan eksplisit yang mengubah sumber Dashboard.
+        # Membuka riwayat lama di dalam dialog tidak boleh membajak tampilan Ringkasan.
+        self._notify_parent = bool(notify or paths)
         if paths:
             from app.core.monthly import is_model
             if any(is_model(path) for path in paths):
@@ -226,8 +229,10 @@ class AutoDialog(QDialog):
 
     def ready(self,result):
         data,self.entry = result
+        notify = getattr(self,"_notify_parent",False)
+        self._notify_parent = False
         self.history.reload(self.entry)
-        if self.entry:
+        if self.entry and notify:
             self.entry_ready.emit(self.entry)
         if not self.entry:
             self.history.status.setText("Tidak ada data untuk disimpan")

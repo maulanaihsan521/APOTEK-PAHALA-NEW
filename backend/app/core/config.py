@@ -16,7 +16,7 @@ load_dotenv(ROOT_DIR / ".env")
 
 APP_NAME = "Apotek Pahala"
 APP_SUBTITLE = "Pharmacy Intelligence"
-APP_VERSION = "2.1.0"
+APP_VERSION = "2.1.3"
 APP_YEAR = "2026"
 DEVELOPER = "Tim Capstone Design - Sistem Informasi, Universitas Telkom"
 

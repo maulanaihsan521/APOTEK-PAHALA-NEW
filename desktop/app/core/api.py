@@ -112,6 +112,36 @@ class ApiClient:
         except ValueError:
             return response.text
 
+    # Endpoint tulis yang mengubah isi Ringkasan (penjualan, stok, obat, impor, model).
+    _OPERATIONAL_WRITE_PREFIXES = (
+        "/sales",
+        "/imports/commit",
+        "/imports/sync-operational",
+        "/inventory",
+        "/medicines",
+        "/predictions/run",
+        "/predictions/train-all",
+        "/procurement",
+        "/settings/database/restore",
+    )
+    _OPERATIONAL_WRITE_EXCLUDED = ("/procurement/simulate",)
+
+    @classmethod
+    def _is_operational_write(cls, method: str, path: str) -> bool:
+        if method.upper() in {"GET", "HEAD", "OPTIONS"}:
+            return False
+        clean = path.split("?", 1)[0]
+        if not clean.startswith("/"):
+            clean = "/" + clean
+        if clean.startswith("/api/"):
+            clean = clean[4:]
+        if any(clean == p or clean.startswith(p + "/") for p in cls._OPERATIONAL_WRITE_EXCLUDED):
+            return False
+        return any(
+            clean == p or clean.startswith(p + "/")
+            for p in cls._OPERATIONAL_WRITE_PREFIXES
+        )
+
     def _request(self, method: str, path: str, timeout: float = 45, **kwargs: Any) -> Any:
         try:
             response = self.session.request(method, self._url(path), timeout=timeout, **kwargs)
@@ -125,7 +155,11 @@ class ApiClient:
             raise ApiError("Server tidak merespons tepat waktu. Coba lagi beberapa saat.", 0) from exc
         except requests.exceptions.RequestException as exc:
             raise ApiError(f"Gagal menghubungi server: {exc}", 0) from exc
-        return self._handle(response)
+        result = self._handle(response)
+        if self._is_operational_write(method, path):
+            from app.core.events import EVENTS
+            EVENTS.operational_changed.emit()
+        return result
 
     # -- metode HTTP ----------------------------------------------------
     def get(self, path: str, params: dict | None = None, timeout: float = 45) -> Any:

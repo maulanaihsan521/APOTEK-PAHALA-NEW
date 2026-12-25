@@ -140,7 +140,14 @@ class AppShell(QWidget):
         self.topbar.user_menu_requested.connect(self._open_user_menu)
         self.dashboard.navigate.connect(self.navigate)
         self.dashboard.monthly_requested.connect(self.open_monthly)
+        self.dashboard.sync_uploaded.connect(self.sync_uploaded_archive)
+        self._sync_busy = False
+        self._sync_pending: tuple[str, int] | None = None
         self.dashboard.period_changed.connect(self._period_ready)
+        from app.core.events import EVENTS
+        EVENTS.operational_changed.connect(
+            self._on_operational_changed, Qt.ConnectionType.QueuedConnection
+        )
         self.topbar.set_period(f"{self.dashboard.weeks} minggu terakhir")
         self.topbar.set_page(*PAGE_META["dashboard"])
 
@@ -199,6 +206,69 @@ class AppShell(QWidget):
         self.dashboard.period_clicked()
         if self.stack.currentWidget() is self.dashboard:
             self.topbar.set_period(f"{self.dashboard.weeks} minggu terakhir")
+
+    def sync_uploaded_archive(self, kind: str, key: int) -> None:
+        """Sinkronkan unggahan baru ke tabel operasional di latar belakang."""
+        if self._sync_busy:
+            self._sync_pending = (kind, key)
+            return
+        self._sync_busy = True
+        banner = getattr(self.dashboard, "sync_banner", None)
+        if banner is not None:
+            banner.set_message(
+                "Menyinkronkan unggahan ke Data Penjualan, Manajemen Stok, Data Cuaca, Rekomendasi Pengadaan, "
+                "dan Laporan… Proses berjalan di latar belakang; Anda tetap bisa membuka menu lain.",
+                "info",
+            )
+            banner.show()
+
+        payload = {
+            "ai_id": int(key) if kind == "ai" else None,
+            "dbf_id": int(key) if kind == "dbf" else None,
+            "include_latest_dbf_stock": kind in ("ai", "latest"),
+        }
+
+        def task():
+            return self.api.post("/imports/sync-operational", json=payload, timeout=600)
+
+        def ok(summary: dict) -> None:
+            if banner is not None:
+                rec = summary.get("recommendation_code") or "belum ada"
+                banner.set_message(
+                    f"Unggahan sudah muncul di semua menu: {summary.get('sales_total', 0):,} baris penjualan, "
+                    f"{summary.get('medicines_total', 0):,} obat, {summary.get('stock_updated', 0):,} stok diperbarui, "
+                    f"{summary.get('weather_total', 0):,} data cuaca, rekomendasi {rec}. "
+                    "Buka menu Data Penjualan, Manajemen Stok, Data Cuaca, Rekomendasi Pengadaan, atau Laporan."
+                    .replace(",", "."),
+                    "success",
+                )
+                banner.show()
+            self._toast("Sinkronisasi data ke semua menu selesai.", "success")
+
+        def bad(message: str, _status: int) -> None:
+            if banner is not None:
+                banner.set_message(
+                    f"Ringkasan unggahan sudah tampil, tetapi sinkronisasi ke menu lain belum berhasil: {message}",
+                    "warning",
+                )
+                banner.show()
+
+        def done() -> None:
+            self._sync_busy = False
+            pending, self._sync_pending = self._sync_pending, None
+            if pending:
+                self.sync_uploaded_archive(*pending)
+
+        self.runner.submit(task, ok, bad, done)
+
+    def _on_operational_changed(self) -> None:
+        """Tampilkan data operasional terbaru setelah input/impor, bukan arsip lama."""
+        PREFS.dashboard_source = "active"
+        if self.stack.currentWidget() is self.dashboard:
+            self.dashboard.load()
+        else:
+            self.dashboard.refresh_monthly()
+        self.refresh_notifications()
 
     def _period_ready(self, period: dict) -> None:
         if not isinstance(period, dict):

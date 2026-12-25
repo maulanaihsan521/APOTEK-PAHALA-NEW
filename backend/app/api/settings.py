@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from app.core.config import (
@@ -28,7 +28,23 @@ from app.core.deps import get_current_user, require_admin
 from app.core.ratelimit import check_sensitive_action
 from app.database.database import engine, ensure_schema, get_db
 from app.models.models import (
-    ApplicationSetting, Medicine, PredictionRun, Sale, User, WeatherData,
+    ActivityLog,
+    ApplicationSetting,
+    ImportBatch,
+    Inventory,
+    InventoryMovement,
+    Medicine,
+    ModelEvaluation,
+    Notification,
+    PredictionResult,
+    PredictionRun,
+    ProcurementItem,
+    ProcurementReceipt,
+    ProcurementReceiptItem,
+    ProcurementRecommendation,
+    Sale,
+    User,
+    WeatherData,
 )
 from app.schemas.schemas import (
     ModelSettings,
@@ -279,6 +295,85 @@ def backup_database(admin: User = Depends(require_admin), db: Session = Depends(
     log_activity(db, admin, "backup", f"Backup database dibuat: {target.name}.", "database", None)
     db.commit()
     return {"message": "Backup berhasil dibuat.", "file": target.name, "size_label": f"{target.stat().st_size / (1024 * 1024):.2f} MB"}
+
+
+# Urutan penghapusan dari tabel anak ke tabel induk agar foreign key tidak dilanggar.
+_RESET_MODEL_ORDER = (
+    ProcurementReceiptItem,
+    ProcurementReceipt,
+    ProcurementItem,
+    ProcurementRecommendation,
+    PredictionResult,
+    ModelEvaluation,
+    PredictionRun,
+    InventoryMovement,
+    Inventory,
+    Sale,
+    WeatherData,
+    Medicine,
+    ImportBatch,
+    Notification,
+    ActivityLog,
+)
+
+
+@router.post("/database/reset", summary="Reset seluruh data aplikasi (Admin)")
+def reset_database(
+    confirm: bool = False,
+    admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    """Kosongkan data operasional, model, dan riwayat unggahan tanpa menghapus akun."""
+    check_sensitive_action(admin.id, "database_reset")
+    if not confirm:
+        raise HTTPException(
+            status_code=400,
+            detail="Konfirmasi reset diperlukan. Data tidak dihapus tanpa konfirmasi.",
+        )
+
+    # Backup otomatis wajib berhasil sebelum satu baris pun dihapus.
+    backup_path: Path | None = None
+    if DB_PATH.exists():
+        BACKUP_DIR.mkdir(parents=True, exist_ok=True)
+        backup_path = BACKUP_DIR / f"before_reset_{datetime.now():%Y%m%d_%H%M%S_%f}.db"
+        try:
+            _sqlite_backup(DB_PATH, backup_path)
+        except (sqlite3.Error, OSError) as exc:
+            raise HTTPException(
+                status_code=500,
+                detail=f"Backup pra-reset gagal sehingga reset dibatalkan: {exc}",
+            ) from exc
+
+    try:
+        db.expire_all()
+        deleted: dict[str, int] = {}
+        for model in _RESET_MODEL_ORDER:
+            result = db.execute(delete(model))
+            count = result.rowcount if result.rowcount and result.rowcount > 0 else 0
+            deleted[model.__tablename__] = count
+        db.commit()
+        # Bersihkan cache hasil recompute agar tidak menahan referensi lama.
+        db.expire_all()
+        log_activity(
+            db, admin, "database",
+            f"Data aplikasi di-reset oleh {admin.full_name}. Backup otomatis: {backup_path.name if backup_path else '-'}",
+            "database", None,
+        )
+        db.commit()
+        # Rapikan file SQLite agar ukuran di Pengaturan langsung mencerminkan data yang kosong.
+        try:
+            with sqlite3.connect(DB_PATH, timeout=60) as vacuum_con:
+                vacuum_con.execute("VACUUM")
+        except sqlite3.Error:
+            pass
+        return {
+            "message": "Data aplikasi berhasil dikosongkan. Anda dapat mulai menambahkan data dari awal.",
+            "backup_before_reset": backup_path.name if backup_path else None,
+            "deleted": deleted,
+        }
+    except Exception:
+        db.rollback()
+        raise
 
 
 @router.post("/database/restore", summary="Restore database (Admin)")

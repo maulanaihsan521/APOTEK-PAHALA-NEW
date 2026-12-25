@@ -417,6 +417,31 @@ class SettingsPage(PageBase):
         )
         backup_card.body.addWidget(warning)
         layout.addWidget(backup_card)
+
+        reset_card = Card(padding=16, spacing=10)
+        reset_card.body.addWidget(
+            SectionHeader(
+                "Reset Data Aplikasi",
+                "Kosongkan data untuk mencoba menambahkan data dari awal.",
+                "triangle-alert",
+            )
+        )
+        reset_desc = QLabel(
+            "Menghapus seluruh data penjualan, stok, master obat, cuaca, hasil prediksi, rekomendasi pengadaan, "
+            "riwayat impor, notifikasi, dan riwayat unggahan lokal (Analisis AI / Detail DBF). "
+            "Akun pengguna dan pengaturan aplikasi tidak dihapus. Cadangan database dibuat otomatis sebelum reset."
+        )
+        reset_desc.setObjectName("Muted")
+        reset_desc.setWordWrap(True)
+        reset_card.body.addWidget(reset_desc)
+        reset_row = QHBoxLayout()
+        self.reset_button = ThemedButton("Reset Semua Data", "danger", "trash-2")
+        self.reset_button.clicked.connect(self._reset_data)
+        reset_row.addWidget(self.reset_button)
+        reset_row.addStretch(1)
+        reset_card.body.addLayout(reset_row)
+        layout.addWidget(reset_card)
+        layout.addStretch(1)
         return page
 
     def _build_users_tab(self) -> QWidget:
@@ -872,6 +897,57 @@ class SettingsPage(PageBase):
     def _restore_done(self, result: dict) -> None:
         self.toast(result.get("message", "Database berhasil direstore."), "success")
         self.logout_requested.emit()
+
+    def _reset_data(self) -> None:
+        if not ConfirmDialog.ask(
+            self,
+            "Reset semua data aplikasi?",
+            "Seluruh data penjualan, stok, obat, cuaca, prediksi, rekomendasi, dan riwayat unggahan lokal akan dihapus. "
+            "Akun admin dan pengaturan tetap tersimpan. Sistem membuat backup otomatis sebelum menghapus. "
+            "Lanjutkan untuk mengulang input data dari awal?",
+            "Ya, reset semua data",
+            danger=True,
+        ):
+            return
+        self.reset_button.start_loading("Mengosongkan data...")
+
+        def task() -> dict:
+            result = self.api.post("/settings/database/reset?confirm=true", timeout=600)
+            from app.core import archive
+            from app.core.config import PREFS
+            try:
+                archive.clear_all()
+                result["archive_cleared"] = True
+            except Exception as exc:  # noqa: BLE001
+                result["archive_cleared"] = False
+                result["archive_error"] = str(exc)
+            PREFS.dashboard_source = "active"
+            PREFS.sync()
+            return result
+
+        self.runner.submit(
+            task,
+            self._reset_done,
+            lambda message, status: self.toast(message, "error"),
+            self.reset_button.stop_loading,
+        )
+
+    def _reset_done(self, result: dict) -> None:
+        if result.get("archive_cleared") is False:
+            self.notice.show_message(
+                f"Data basis operasional sudah dikosongkan, tetapi riwayat unggahan lokal belum terhapus: {result.get('archive_error', '')}",
+                "warning",
+            )
+            self.toast("Data utama terhapus, riwayat unggahan lokal perlu dibersihkan ulang.", "warning")
+        else:
+            self.toast("Data aplikasi dikosongkan. Silakan tambahkan data baru.", "success")
+            self.notice.show_message(
+                f"{result.get('message', 'Data berhasil direset.')} Cadangan otomatis: {result.get('backup_before_reset') or '-'}.",
+                "success",
+            )
+        self.load()
+        from app.core.events import EVENTS
+        EVENTS.operational_changed.emit()
 
     # ------------------------------------------------------------------
     # Aksi pengguna

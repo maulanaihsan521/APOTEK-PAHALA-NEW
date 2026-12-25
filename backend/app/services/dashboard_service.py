@@ -143,10 +143,12 @@ def dashboard_overview(
         "labels": [max(day, start).strftime("%d %b") + ("*" if day in partial else "") for day in weekly],
         "weeks": [day.isoformat() for day in weeks_sorted],
         "actual": list(weekly.values()),
+        # Tampilkan prediksi dari model yang tersedia; jangan hapus seluruh seri
+        # hanya karena sebagian obat belum memiliki hasil uji pada hari itu.
         "predicted": [
-            round(sum(series[day] for series in backtests))
-            if day not in partial and active and len(backtests) == len(active)
-            and all(day in series for series in backtests) else None for day in weekly
+            round(sum(series[day] for series in backtests if day in series))
+            if day not in partial and any(day in series for series in backtests) else None
+            for day in weekly
         ],
     }
     summary = _forecast_summary(latest_runs)
@@ -167,11 +169,14 @@ def dashboard_overview(
         spark = list(_weekly_sales(db, start, end, med_id).values())
         run = latest_runs.get(med_id)
         predicted = None
-        if run and summary["horizon"] == 4:
-            predicted = round(sum(
-                item.predicted_value for item in run.results
-                if item.kind == "forecast" and item.week_number <= 4
-            ))
+        if run:
+            rows_forecast = sorted(
+                (item for item in run.results if item.kind == "forecast"),
+                key=lambda item: item.week_number,
+            )
+            by_week = {item.week_number: item.predicted_value for item in rows_forecast}
+            if all(week in by_week for week in (1, 2, 3, 4)):
+                predicted = round(sum(by_week[week] for week in (1, 2, 3, 4)))
         top_medicines.append({
             "medicine_id": med_id,
             "name": name,

@@ -12,6 +12,7 @@ from datetime import date, datetime
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -597,6 +598,39 @@ def commit_import(
         "skipped": skipped,
         "errors": errors,
     }
+
+
+class SyncOperationalRequest(BaseModel):
+    ai_id: int | None = None
+    dbf_id: int | None = None
+    weather: bool = True
+    recommendation: bool = True
+    include_latest_dbf_stock: bool = True
+
+
+@router.post("/sync-operational", summary="Sinkronkan arsip unggahan ke data operasional")
+def sync_operational(
+    payload: SyncOperationalRequest,
+    user: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    """Pindahkan isi unggahan lokal ke Penjualan, Stok, Cuaca, Pengadaan, dan Laporan."""
+    from app.services.operational_sync_service import sync_uploads_to_operational
+
+    check_sensitive_action(user.id, "sync_operational")
+    try:
+        return sync_uploads_to_operational(
+            db,
+            user,
+            ai_id=payload.ai_id,
+            dbf_id=payload.dbf_id,
+            include_weather=payload.weather,
+            include_recommendation=payload.recommendation,
+            include_latest_dbf_stock=payload.include_latest_dbf_stock,
+        )
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 @router.get("/history", summary="Riwayat import")
