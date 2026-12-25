@@ -4,9 +4,9 @@
 
 # Apotek Pahala Desktop
 
-**Versi 2.1.0 untuk Windows x64** · Proyek Capstone Sistem Informasi, Universitas Telkom
+**Versi 2.1.3 untuk Windows x64** · Proyek Capstone Sistem Informasi, Universitas Telkom
 
-**[Unduh installer untuk Windows x64 (EXE, 195 MiB)](https://github.com/maulanaihsan521/APOTEK-PAHALA-NEW/releases/download/v2.1.0/ApotekPahala-Setup-2.1.0-x64.exe)** · [Catatan rilis](https://github.com/maulanaihsan521/APOTEK-PAHALA-NEW/releases/tag/v2.1.0) · [SHA-256](https://github.com/maulanaihsan521/APOTEK-PAHALA-NEW/releases/download/v2.1.0/SHA256.txt)
+**[Unduh installer untuk Windows x64 (EXE, 195 MiB)](https://github.com/maulanaihsan521/APOTEK-PAHALA-NEW/releases/download/v2.1.3/ApotekPahala-Setup-2.1.3-x64.exe)** · [Catatan rilis](https://github.com/maulanaihsan521/APOTEK-PAHALA-NEW/releases/tag/v2.1.3) · [SHA-256](https://github.com/maulanaihsan521/APOTEK-PAHALA-NEW/releases/download/v2.1.3/SHA256.txt)
 
 Apotek Pahala membantu pengelola apotek memeriksa penjualan bersih tiap obat dan memperkirakan permintaan untuk perencanaan stok. Pilih folder kasir sekali, lalu buka kembali hasilnya dari **Ringkasan**. Aplikasi menyimpan riwayat di komputer pengguna dan dapat mengolah penjualan tanpa koneksi internet.
 
@@ -14,14 +14,14 @@ Apotek Pahala membantu pengelola apotek memeriksa penjualan bersih tiap obat dan
 
 ## Instal di Windows
 
-1. Unduh [ApotekPahala-Setup-2.1.0-x64.exe](https://github.com/maulanaihsan521/APOTEK-PAHALA-NEW/releases/download/v2.1.0/ApotekPahala-Setup-2.1.0-x64.exe) untuk Windows 10 atau 11 (64-bit). Python sudah disertakan.
+1. Unduh [ApotekPahala-Setup-2.1.3-x64.exe](https://github.com/maulanaihsan521/APOTEK-PAHALA-NEW/releases/download/v2.1.3/ApotekPahala-Setup-2.1.3-x64.exe) untuk Windows 10 atau 11 (64-bit). Python sudah disertakan.
 2. Jika memperbarui versi lama, tutup aplikasi dan [cadangkan profil](#penyimpanan-dan-cadangan).
 3. Jalankan installer, klik **Pasang**, lalu buka **Apotek Pahala Desktop** dari menu Start. Pada profil baru, buat kata sandi admin.
 
-Installer belum ditandatangani secara digital. Windows dapat menampilkan peringatan penerbit tidak dikenal. Untuk memeriksa berkas, jalankan perintah berikut di PowerShell dari folder unduhan. Cocokkan hasilnya dengan [SHA256.txt](https://github.com/maulanaihsan521/APOTEK-PAHALA-NEW/releases/download/v2.1.0/SHA256.txt) sebelum memasang aplikasi.
+Installer belum ditandatangani secara digital. Windows dapat menampilkan peringatan penerbit tidak dikenal. Untuk memeriksa berkas, jalankan perintah berikut di PowerShell dari folder unduhan. Cocokkan hasilnya dengan [SHA256.txt](https://github.com/maulanaihsan521/APOTEK-PAHALA-NEW/releases/download/v2.1.3/SHA256.txt) sebelum memasang aplikasi.
 
 ```powershell
-Get-FileHash -Algorithm SHA256 -LiteralPath '.\ApotekPahala-Setup-2.1.0-x64.exe'
+Get-FileHash -Algorithm SHA256 -LiteralPath '.\ApotekPahala-Setup-2.1.3-x64.exe'
 ```
 
 ## Apa yang bisa diperiksa?
@@ -32,11 +32,13 @@ Get-FileHash -Algorithm SHA256 -LiteralPath '.\ApotekPahala-Setup-2.1.0-x64.exe'
 | Barang mana yang memiliki cukup riwayat untuk diprediksi? | Analisis AI | Simulasi empat pekan dengan Extra Trees untuk kode yang memenuhi syarat. |
 | Bagaimana permintaan tiap bulan dibandingkan dengan tahun sebelumnya? | Proyeksi bulanan | Perbandingan aktual 2025 dengan proyeksi 2026 per kode, kelompok perputaran, dan pola penjualan. |
 | Angka mana yang perlu ditinjau lebih lanjut? | Pencarian dan ekspor CSV | Daftar barang sesuai filter kode, nama, kelompok, atau bulan untuk diperiksa bersama pengelola. |
+| Bagaimana melihat unggahan di menu operasional? | Sinkronisasi unggahan (otomatis atau tombol **Sinkronkan data**) | Penjualan, stok, cuaca, dan draf pengadaan awal dari unggahan muncul di Penjualan, Stok, Cuaca, Pengadaan, dan Laporan. |
+| Bagaimana mengulang input dari data kosong? | **Pengaturan → Database → Reset Semua Data** | Data operasional dan riwayat unggahan dikosongkan setelah konfirmasi dengan backup otomatis; akun admin tetap tersimpan. |
 
 ## Mulai dari folder kasir
 
 1. Masuk sebagai admin. Dari **Ringkasan**, buka **Analisis AI → Pilih folder** dan pilih satu folder bernama `Data Penjualan Perhari`. Aplikasi membaca berkas KZ berstruktur DBF di dalam folder dan subfoldernya.
-2. Setelah pengolahan selesai, periksa jumlah kode, catatan duplikat, dan tanggal transaksi terakhir. Aplikasi menyimpan salinan berkas yang dipakai beserta hasil analisis.
+2. Setelah pengolahan selesai, periksa jumlah kode, catatan duplikat, dan tanggal transaksi terakhir. Aplikasi menyimpan salinan berkas yang dipakai beserta hasil analisis, lalu menyalin penjualan dan stok terkait ke menu operasional di latar belakang. Tunggu pemberitahuan sinkronisasi selesai sebelum memeriksa menu **Data Penjualan**, **Manajemen Stok**, atau **Laporan**.
 3. Kembali ke **Ringkasan**. Pada **Sumber ringkasan**, pilih unggahan yang ingin diperiksa. Jika ada beberapa unggahan bernama sama, gunakan waktu unggah untuk membedakannya.
 4. Klik **Buka proyeksi**. Saat pertama kali dibuka, aplikasi menghitung hasil yang belum tersedia. Pada kunjungan berikutnya, aplikasi memuat hasil yang sesuai dengan unggahan aktif.
 5. Cari satu kode barang dan pilih bulan untuk membandingkan dua tahun. Gunakan **Ekspor CSV** untuk menyimpan tampilan sesuai filter.
@@ -97,5 +99,5 @@ Siapkan Python embeddable di `work/embed`, WiX dengan Candle dan Light di `work/
 ```powershell
 .\.venv\Scripts\python.exe packaging/runtime.py
 .\.venv\Scripts\python.exe packaging/build.py
-.\.venv\Scripts\python.exe packaging/build_setup.py rilis/ApotekPahala-2.1.0-x64.msi
+.\.venv\Scripts\python.exe packaging/build_setup.py rilis/ApotekPahala-2.1.3-x64.msi
 ```
