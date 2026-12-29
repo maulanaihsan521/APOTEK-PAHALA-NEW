@@ -89,7 +89,7 @@ def kz_archive(tmp_path, monkeypatch):
     }]}
     for entry, kind, payload in ((10, "ai", ai_result), (11, "dbf", dbf_result)):
         data = zlib.compress(json.dumps(payload).encode())
-        con.execute("INSERT INTO history VALUES (?,?,?,?,?,?,?)", (entry, kind, f"fp{entry}".encode(), kind.upper(), "2026-12-25T10:00:00", 1, data))
+        con.execute("INSERT INTO history VALUES (?,?,?,?,?,?,?)", (entry, kind, f"fp{entry}".encode(), "Data Penjualan Perhari" if kind == "ai" else kind.upper(), "2026-12-25T10:00:00", 1, data))
         con.execute("INSERT INTO members VALUES (?,?,?)", (entry, f"KZ251225.001" if kind == "ai" else "ST201225.DBF", digest if kind == "ai" else b"other"))
     # Pastikan anggota ai terhubung ke sumber DBF yang benar.
     con.execute("UPDATE members SET digest=? WHERE entry=10", (digest,))
@@ -139,7 +139,8 @@ def test_sync_populates_modules_and_is_idempotent(kz_archive):
         second = sync_uploads_to_operational(
             db, user, ai_id=ai_key, dbf_id=dbf_key, include_weather=False
         )
-        assert second["sales_inserted"] == 0
+        assert second["sales_inserted"] == second["sales_updated"] == second["stock_updated"] == 0
+        assert second["recommendation_code"] == summary["recommendation_code"]
         assert second["sales_total"] == before_sales + 2
 
 
@@ -154,3 +155,62 @@ def test_sync_endpoint_weather_and_serialization(kz_archive, client, auth, monke
     body = resp.json()
     assert body["sales_inserted"] >= 0
     assert body["sales_total"] > 0
+
+
+def test_daily_correction_and_zero_balance(kz_archive, tmp_path):
+    import hashlib
+    import sqlite3
+
+    with SessionLocal() as db:
+        user = db.scalar(select(User).where(User.username == "admin"))
+
+        def sync():
+            return sync_uploads_to_operational(
+                db, user, ai_id=10, include_latest_dbf_stock=False, include_weather=False,
+                include_recommendation=False,
+            )
+
+        def revise(qty, returned=False):
+            row = dict(TR_STAT="TR", TR_DATE="20251225", TR_CODE="9001", TR_QTTY=str(qty),
+                       TR_JUML=str(qty * 10000), TR_TIME="090001", TR_NFAKTUR="A1")
+            raw = _make_dbf([row, dict(row, TR_STAT="RT")] if returned else [row])
+            digest = hashlib.sha256(raw).digest()
+            with sqlite3.connect(tmp_path / "unggahan.sqlite3") as con:
+                con.execute("INSERT INTO sources VALUES (?,?)", (digest, zlib.compress(raw)))
+                con.execute("UPDATE members SET digest=? WHERE entry=10", (digest,))
+
+        sync()
+        sale = db.scalar(select(Sale).where(Sale.transaction_code == "KZ-20251225-9001"))
+        assert sale.quantity == 6.5
+        revise(9)
+        result = sync()
+        assert result["sales_updated"] == 1 and result["sales_inserted"] == 0
+        assert (sale.quantity, sale.total_price) == (9, 90000)
+        assert sync()["sales_updated"] == 0
+        revise(9, True)
+        assert sync()["sales_updated"] == 1
+        assert sale.quantity == sale.total_price == 0
+        sale.source = "manual"
+        db.commit()
+        revise(12)
+        assert sync()["sales_updated"] == 0 and sale.quantity == 0
+        assert db.scalar(select(Sale).where(Sale.transaction_code == "KZ-20251226-9002"))
+
+
+def test_non_kz_cannot_supply_sales(kz_archive, tmp_path):
+    import sqlite3
+
+    with sqlite3.connect(tmp_path / "unggahan.sqlite3") as con:
+        con.execute("UPDATE members SET name='lain.dbf'")
+    with SessionLocal() as db, pytest.raises(ValueError, match="KZ"):
+        sync_uploads_to_operational(db, db.scalar(select(User)), ai_id=10, include_weather=False)
+
+
+def test_cash_quantity_matches_daily_model():
+    from app.services.operational_sync_service import _cash_number
+
+    assert _cash_number(b"0  30") == 30
+    assert _cash_number(b" 2,5 ") == 2.5
+    assert _cash_number(b"1.200,50") == 1200.5
+    with pytest.raises(ValueError):
+        _cash_number(b"NaN")

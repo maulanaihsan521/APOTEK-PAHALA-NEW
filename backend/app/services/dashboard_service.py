@@ -18,6 +18,7 @@ from app.models.models import (
     User,
 )
 from app.services.inventory_service import inventory_rows
+from app.services.settings_service import get_json
 
 
 def _date_bounds(db: Session, start: date | None, end: date | None, weeks: int) -> tuple[date, date]:
@@ -34,7 +35,7 @@ def _period_totals(db: Session, start: date, end: date) -> dict[str, float]:
         select(func.coalesce(func.sum(Sale.total_price), 0), func.coalesce(func.sum(Sale.quantity), 0))
         .where(Sale.sale_date.between(start, end))
     ).one()
-    return {"revenue": float(row[0]), "demand": int(row[1])}
+    return {"revenue": float(row[0]), "demand": round(float(row[1]), 3)}
 
 
 def _delta(current: float, previous: float) -> float | None:
@@ -43,7 +44,7 @@ def _delta(current: float, previous: float) -> float | None:
     return round((current - previous) / previous * 100, 1)
 
 
-def _weekly_sales(db: Session, start: date, end: date, medicine_id: int | None = None) -> dict[date, int]:
+def _weekly_sales(db: Session, start: date, end: date, medicine_id: int | None = None) -> dict[date, float]:
     """Potong pekan kalender pada batas periode yang sama dengan total KPI."""
     query = select(Sale.sale_date, func.sum(Sale.quantity)).where(
         Sale.sale_date.between(start, end)
@@ -53,7 +54,7 @@ def _weekly_sales(db: Session, start: date, end: date, medicine_id: int | None =
     first = start - timedelta(days=start.weekday())
     values = {first + timedelta(days=k): 0 for k in range(0, (end - first).days + 1, 7)}
     for day, quantity in db.execute(query):
-        values[day - timedelta(days=day.weekday())] += int(quantity)
+        values[day - timedelta(days=day.weekday())] += float(quantity)
     return values
 
 
@@ -181,7 +182,7 @@ def dashboard_overview(
             "medicine_id": med_id,
             "name": name,
             "unit": unit,
-            "sold": int(sold),
+            "sold": round(float(sold), 3),
             "predicted": predicted,
             "sparkline": spark,
         })
@@ -214,6 +215,7 @@ def dashboard_overview(
     } for log, full_name in activities]
 
     return {
+        "last_upload_sync": get_json(db, "last_upload_sync", {}).get("at"),
         "period": {
             "start": start.isoformat(),
             "end": end.isoformat(),

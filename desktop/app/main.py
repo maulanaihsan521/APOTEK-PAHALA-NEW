@@ -142,7 +142,7 @@ class AppShell(QWidget):
         self.dashboard.monthly_requested.connect(self.open_monthly)
         self.dashboard.sync_uploaded.connect(self.sync_uploaded_archive)
         self._sync_busy = False
-        self._sync_pending: tuple[str, int] | None = None
+        self._sync_pending: list[tuple[str, int]] = []
         self.dashboard.period_changed.connect(self._period_ready)
         from app.core.events import EVENTS
         EVENTS.operational_changed.connect(
@@ -210,9 +210,12 @@ class AppShell(QWidget):
     def sync_uploaded_archive(self, kind: str, key: int) -> None:
         """Sinkronkan unggahan baru ke tabel operasional di latar belakang."""
         if self._sync_busy:
-            self._sync_pending = (kind, key)
+            if (kind, key) not in self._sync_pending:
+                self._sync_pending.append((kind, key))
             return
         self._sync_busy = True
+        self.dashboard.sync_progress.show()
+        self.dashboard.sync_button.setEnabled(False)
         banner = getattr(self.dashboard, "sync_banner", None)
         if banner is not None:
             banner.set_message(
@@ -225,25 +228,30 @@ class AppShell(QWidget):
         payload = {
             "ai_id": int(key) if kind == "ai" else None,
             "dbf_id": int(key) if kind == "dbf" else None,
-            "include_latest_dbf_stock": kind in ("ai", "latest"),
+            "include_latest_dbf_stock": False,
         }
 
         def task():
             return self.api.post("/imports/sync-operational", json=payload, timeout=600)
 
         def ok(summary: dict) -> None:
-            if banner is not None:
-                rec = summary.get("recommendation_code") or "belum ada"
-                banner.set_message(
-                    f"Unggahan sudah muncul di semua menu: {summary.get('sales_total', 0):,} baris penjualan, "
-                    f"{summary.get('medicines_total', 0):,} obat, {summary.get('stock_updated', 0):,} stok diperbarui, "
-                    f"{summary.get('weather_total', 0):,} data cuaca, rekomendasi {rec}. "
-                    "Buka menu Data Penjualan, Manajemen Stok, Data Cuaca, Rekomendasi Pengadaan, atau Laporan."
-                    .replace(",", "."),
-                    "success",
-                )
-                banner.show()
-            self._toast("Sinkronisasi data ke semua menu selesai.", "success")
+            self.dashboard.show_sync_time(summary.get("synced_at"))
+            if self.stack.currentWidget() is not self.dashboard:
+                self._reload_current()
+            elif PREFS.dashboard_source == "active":
+                self.dashboard.load()
+            self.refresh_notifications()
+            notes = " ".join(summary.get("notes") or [])
+            message = (
+                f"{summary.get('sales_inserted', 0):,} penjualan baru · "
+                f"{summary.get('sales_updated', 0):,} koreksi · "
+                f"{summary.get('medicines_total', 0):,} obat · "
+                f"{summary.get('stock_updated', 0):,} stok diperbarui"
+            ).replace(",", ".")
+            level = "warning" if notes else "success"
+            banner.set_message(f"{message}. {notes}".strip(), level)
+            banner.show()
+            self._toast("Sinkronisasi selesai." if not notes else "Sinkronisasi selesai dengan catatan.", level)
 
         def bad(message: str, _status: int) -> None:
             if banner is not None:
@@ -255,9 +263,11 @@ class AppShell(QWidget):
 
         def done() -> None:
             self._sync_busy = False
-            pending, self._sync_pending = self._sync_pending, None
-            if pending:
-                self.sync_uploaded_archive(*pending)
+            if self._sync_pending:
+                self.sync_uploaded_archive(*self._sync_pending.pop(0))
+            else:
+                self.dashboard.sync_progress.hide()
+                self.dashboard.sync_button.setEnabled(True)
 
         self.runner.submit(task, ok, bad, done)
 

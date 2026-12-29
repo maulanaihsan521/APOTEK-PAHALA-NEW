@@ -412,7 +412,7 @@ class SettingsPage(PageBase):
         backup_card.body.addWidget(self.backup_table)
         warning = InlineBanner(
             "Restore menimpa seluruh database aktif dan mengakhiri sesi. "
-            "Sistem otomatis membuat backup sebelum restore. Gunakan hanya berkas .db Apotek Pahala.",
+            "Sistem otomatis membuat backup sebelum restore. Pilih .zip untuk data dan unggahan, atau .db untuk database saja.",
             "warning",
         )
         backup_card.body.addWidget(warning)
@@ -429,7 +429,7 @@ class SettingsPage(PageBase):
         reset_desc = QLabel(
             "Menghapus seluruh data penjualan, stok, master obat, cuaca, hasil prediksi, rekomendasi pengadaan, "
             "riwayat impor, notifikasi, dan riwayat unggahan lokal (Analisis AI / Detail DBF). "
-            "Akun pengguna dan pengaturan aplikasi tidak dihapus. Cadangan database dibuat otomatis sebelum reset."
+            "Akun pengguna dan pengaturan aplikasi tidak dihapus. Sebelum reset, sistem mencadangkan database, arsip unggahan dan proyeksi harian."
         )
         reset_desc.setObjectName("Muted")
         reset_desc.setWordWrap(True)
@@ -870,14 +870,14 @@ class SettingsPage(PageBase):
 
     def _restore(self) -> None:
         path, _selected = QFileDialog.getOpenFileName(
-            self, "Pilih berkas database", "", "Database SQLite (*.db)"
+            self, "Pilih berkas database", "", "Cadangan Apotek Pahala (*.zip *.db)"
         )
         if not path:
             return
         if not ConfirmDialog.ask(
             self,
             "Restore database?",
-            "Seluruh data aktif akan diganti dengan isi berkas yang dipilih. Sistem membuat backup otomatis "
+            "Paket .zip mengganti database dan unggahan. Berkas .db hanya mengganti database. Sistem membuat backup otomatis "
             "sebelum restore, lalu sesi Anda berakhir dan aplikasi meminta masuk kembali.",
             "Ya, restore sekarang",
             danger=True,
@@ -895,6 +895,9 @@ class SettingsPage(PageBase):
         )
 
     def _restore_done(self, result: dict) -> None:
+        from app.core.config import PREFS
+        PREFS.dashboard_source = "active"
+        PREFS.sync()
         self.toast(result.get("message", "Database berhasil direstore."), "success")
         self.logout_requested.emit()
 
@@ -903,7 +906,7 @@ class SettingsPage(PageBase):
             self,
             "Reset semua data aplikasi?",
             "Seluruh data penjualan, stok, obat, cuaca, prediksi, rekomendasi, dan riwayat unggahan lokal akan dihapus. "
-            "Akun admin dan pengaturan tetap tersimpan. Sistem membuat backup otomatis sebelum menghapus. "
+            "Akun admin dan pengaturan tetap tersimpan. Database dan riwayat unggahan dicadangkan sebelum dihapus. "
             "Lanjutkan untuk mengulang input data dari awal?",
             "Ya, reset semua data",
             danger=True,
@@ -913,14 +916,7 @@ class SettingsPage(PageBase):
 
         def task() -> dict:
             result = self.api.post("/settings/database/reset?confirm=true", timeout=600)
-            from app.core import archive
             from app.core.config import PREFS
-            try:
-                archive.clear_all()
-                result["archive_cleared"] = True
-            except Exception as exc:  # noqa: BLE001
-                result["archive_cleared"] = False
-                result["archive_error"] = str(exc)
             PREFS.dashboard_source = "active"
             PREFS.sync()
             return result

@@ -183,3 +183,18 @@ def test_dashboard_page_fallback_and_archive_activities(tmp_path, monkeypatch):
     finally:
         page.close()
         page.deleteLater()
+
+
+def test_restore_streams_large_backups(tmp_path):
+    from app.core.api import _BackupUpload
+
+    path = tmp_path / "profil.zip"
+    raw = b"x" * (2 * 1024 * 1024 + 25)
+    path.write_bytes(raw)
+    with path.open("rb") as stream:
+        body = _BackupUpload(stream, ".zip")
+        chunks = list(body)
+        assert max(map(len, chunks)) <= 1024 * 1024
+        assert len(body) == sum(map(len, chunks))
+        assert b"".join(chunks[1:-1]) == raw
+        assert chunks[0].endswith(b"\r\n\r\n")

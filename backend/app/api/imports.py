@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import ALLOWED_EXTENSIONS, DATASET_DIR, MAX_UPLOAD_MB, UPLOAD_DIR
 from app.core.deps import require_admin
+from app.core.profile_lock import exclusive_profile
 from app.core.ratelimit import check_sensitive_action
 from app.database.database import get_db
 from app.models.models import (
@@ -600,15 +601,21 @@ def commit_import(
     }
 
 
+@router.get("/last-sync", summary="Waktu sinkronisasi unggahan terakhir")
+def last_sync(_: User = Depends(require_admin), db: Session = Depends(get_db)):
+    from app.services.settings_service import get_json
+    return get_json(db, "last_upload_sync", {})
+
+
 class SyncOperationalRequest(BaseModel):
     ai_id: int | None = None
     dbf_id: int | None = None
     weather: bool = True
     recommendation: bool = True
-    include_latest_dbf_stock: bool = True
+    include_latest_dbf_stock: bool = False
 
 
-@router.post("/sync-operational", summary="Sinkronkan arsip unggahan ke data operasional")
+@router.post("/sync-operational", dependencies=[Depends(exclusive_profile)], summary="Sinkronkan arsip unggahan ke data operasional")
 def sync_operational(
     payload: SyncOperationalRequest,
     user: User = Depends(require_admin),

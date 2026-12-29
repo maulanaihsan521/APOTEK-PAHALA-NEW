@@ -8,16 +8,15 @@ Pengadaan, dan Laporan langsung terisi setelah unggahan selesai.
 from __future__ import annotations
 
 import csv
-import hashlib
 import json
 import math
+import re
 import os
 import sqlite3
 import struct
 import tempfile
 import time
 import zlib
-from collections import defaultdict
 from contextlib import closing
 from datetime import date, datetime, timedelta
 from decimal import Decimal
@@ -44,7 +43,7 @@ from app.models.models import (
 )
 from app.services.activity_service import log_activity, notify
 from app.services.procurement_service import line_plan
-from app.services.settings_service import get_procurement_config
+from app.services.settings_service import get_procurement_config, set_json
 
 MAX_CODE_LEN = 30
 RECOMMENDATION_MAX_ITEMS = 500
@@ -82,6 +81,17 @@ def _float(value: Any) -> float | None:
     return number if math.isfinite(number) else None
 
 
+def _cash_number(raw: bytes) -> float:
+    """Sama dengan pembacaan angka KZ pada desktop auto_analysis.number."""
+    s = raw.decode("ascii").strip().replace(" ", "")
+    if "," in s and "." in s:
+        s = s.replace("." if s.rfind(",") > s.rfind(".") else ",", "")
+    value = float(s.replace(",", "."))
+    if not math.isfinite(value) or abs(value) > 1e12:
+        raise ValueError("Angka kasir tidak valid.")
+    return value
+
+
 def _dbf_layout(raw: bytes) -> tuple[dict[str, slice], int, int, int]:
     if len(raw) < 33:
         raise ValueError("Berkas DBF terlalu pendek.")
@@ -115,6 +125,11 @@ def _load_archive_row(con: sqlite3.Connection, kind: str, entry_id: int | None):
             "SELECT id, title, result FROM history WHERE id=? AND kind=?",
             (entry_id, kind),
         ).fetchone()
+    if kind == "ai":
+        return con.execute(
+            "SELECT id,title,result FROM history WHERE kind='ai' AND lower(title)='data penjualan perhari' "
+            "ORDER BY saved DESC,id DESC LIMIT 1"
+        ).fetchone()
     return con.execute(
         "SELECT id, title, result FROM history WHERE kind=? ORDER BY saved DESC, id DESC LIMIT 1",
         (kind,),
@@ -137,20 +152,22 @@ def _extract_kz_daily(con: sqlite3.Connection, entry_id: int) -> tuple[Path, int
         digests_seen: set[bytes] = set()
         total_inserted = 0
         query = (
-            "SELECT m.digest, s.raw FROM members m JOIN sources s ON m.digest=s.digest "
+            "SELECT m.name, m.digest, s.raw FROM members m JOIN sources s ON m.digest=s.digest "
             "WHERE m.entry=? ORDER BY m.rowid"
         )
-        for digest, blob in con.execute(query, (entry_id,)):
+        for name, digest, blob in con.execute(query, (entry_id,)):
+            if not re.fullmatch(r"KZ[0-9]{4,6}\.[0-9]{3}", Path(name).name, re.I):
+                raise ValueError("Folder harian hanya boleh berisi berkas KZ.")
             if digest in digests_seen:
                 continue
             digests_seen.add(digest)
             raw = zlib.decompress(blob)
             try:
                 fields, start, width, count = _dbf_layout(raw)
-            except ValueError:
-                continue
-            if not {"TR_DATE", "TR_CODE", "TR_QTTY", "TR_STAT"} <= fields.keys():
-                continue
+            except ValueError as exc:
+                raise ValueError("Struktur berkas KZ rusak.") from exc
+            if not {"TR_DATE", "TR_CODE", "TR_QTTY", "TR_STAT", "TR_JUML"} <= fields.keys():
+                raise ValueError("Kolom KZ tidak lengkap.")
             keyfields = [
                 fields[k] for k in (
                     "TR_STAT", "TR_DATE", "TR_TIME", "TR_OPER", "TR_ECRN", "TR_URUT",
@@ -173,14 +190,15 @@ def _extract_kz_daily(con: sqlite3.Connection, entry_id: int) -> tuple[Path, int
                 if rk in local:
                     continue
                 try:
-                    qty = float(r[s_qty].decode("ascii"))
-                    if qty <= 0 or not math.isfinite(qty):
+                    qty = _cash_number(r[s_qty])
+                    if qty <= 0:
                         continue
-                    val = abs(float(r[s_juml].decode("ascii")))
-                    if not math.isfinite(val):
-                        val = 0.0
-                except (ValueError, UnicodeDecodeError):
+                except ValueError:
                     continue
+                try:
+                    val = abs(_cash_number(r[s_juml]))
+                except ValueError:
+                    val = 0.0
                 day_s = r[s_date].strip().decode("ascii", errors="ignore")
                 code = r[s_code].strip().decode("cp1252", errors="replace")
                 if len(day_s) != 8 or not code or len(code) > MAX_CODE_LEN:
@@ -294,7 +312,7 @@ def _sync_weather(db: Session, min_day: date | None, max_day: date | None) -> tu
         res = db.execute(sqlite_insert(WeatherData).values(chunk).on_conflict_do_nothing())
         inserted += res.rowcount if res.rowcount and res.rowcount > 0 else 0
     db.commit()
-    return len(rows), ""
+    return inserted, ""
 
 
 def _create_weekly_recommendation(db: Session, user: User, period_weeks: int = 4) -> ProcurementRecommendation | None:
@@ -385,7 +403,7 @@ def sync_uploads_to_operational(
     dbf_id: int | None = None,
     include_weather: bool = True,
     include_recommendation: bool = True,
-    include_latest_dbf_stock: bool = True,
+    include_latest_dbf_stock: bool = False,
 ) -> dict[str, Any]:
     """Pindahkan isi unggahan ke tabel operasional dan commit secara bertahap."""
     started = time.time()
@@ -396,6 +414,7 @@ def sync_uploads_to_operational(
     messages: list[str] = []
     summary = {
         "sales_inserted": 0,
+        "sales_updated": 0,
         "sales_total": 0,
         "medicines_created": 0,
         "medicines_total": 0,
@@ -411,16 +430,18 @@ def sync_uploads_to_operational(
     tmp_path: Path | None = None
     try:
         with closing(sqlite3.connect(archive_db.resolve().as_uri() + "?mode=ro", uri=True, timeout=30)) as con:
-            ai_row = _load_archive_row(con, "ai", ai_id)
+            ai_row = _load_archive_row(con, "ai", ai_id) if ai_id or not dbf_id else None
             if ai_id and not ai_row:
                 raise ValueError("Unggahan Analisis AI tidak ditemukan.")
+            if ai_row and ai_row[1].casefold() != "data penjualan perhari":
+                raise ValueError("Sinkronisasi penjualan hanya menerima folder Data Penjualan Perhari.")
             want_dbf = dbf_id is not None and bool(dbf_id) or (dbf_id is None and include_latest_dbf_stock)
             dbf_row = _load_archive_row(con, "dbf", dbf_id) if want_dbf else None
             if dbf_id and not dbf_row:
                 raise ValueError("Unggahan Detail DBF tidak ditemukan.")
 
             if not ai_row and not dbf_row:
-                raise ValueError("Belum ada arsip Analisis AI atau Detail DBF untuk disinkronkan.")
+                raise ValueError("Pilih folder Data Penjualan Perhari untuk menyinkronkan penjualan.")
 
             # 1. Metadata item dari hasil analisis DBF (stok, harga, modal) dan AI.
             stock_meta: dict[str, dict[str, Any]] = {}
@@ -454,7 +475,9 @@ def sync_uploads_to_operational(
                         name_meta.setdefault(code, (str(item.get("name") or code), unit))
                         if item.get("name") and (not name_meta[code][0] or name_meta[code][0] == code):
                             name_meta[code] = (str(item["name"]), unit)
-                tmp_path, _ = _extract_kz_daily(con, ai_row[0])
+                tmp_path, count = _extract_kz_daily(con, ai_row[0])
+                if not count:
+                    raise ValueError("Tidak ada transaksi KZ yang valid. Pilih folder Data Penjualan Perhari.")
                 with closing(sqlite3.connect(tmp_path, timeout=30)) as tcon:
                     for code, qty_sum, val_sum in tcon.execute(
                         "SELECT code, SUM(qty), SUM(val) FROM sales GROUP BY code"
@@ -500,7 +523,7 @@ def sync_uploads_to_operational(
                 existing_meds[med.code] = med
                 db.add(Inventory(medicine_id=med.id, system_stock=0, physical_stock=0))
         summary["medicines_created"] = len(new_meds)
-        db.commit()
+        db.flush()
 
         # Pastikan Inventory ada untuk obat lama yang belum punya.
         med_id_by_code = {code: med.id for code, med in existing_meds.items()}
@@ -516,7 +539,7 @@ def sync_uploads_to_operational(
         if missing_inv:
             db.add_all(missing_inv)
             db.flush()
-        db.commit()
+        db.flush()
 
         # 4. Isi harga, modal, dan stok dari opname DBF (tanggal opname terbaru menang).
         today_now = utcnow()
@@ -542,13 +565,15 @@ def sync_uploads_to_operational(
             before = int(round(float(inv.physical_stock or 0)))
             after = int(round(physical))
             system_val = _float(item.get("system"))
-            inv.system_stock = int(round(system_val)) if system_val is not None else after
+            system_after = int(round(system_val)) if system_val is not None else after
+            if (before, inv.system_stock, inv.last_opname_date) == (after, system_after, opname):
+                continue
+            inv.system_stock = system_after
             inv.physical_stock = after
             if opname:
                 inv.last_opname_date = opname
             inv.updated_at = today_now
-            if before != after or inv.physical_stock > 0:
-                stock_updated += 1
+            stock_updated += 1
             if before != after:
                 movements.append(InventoryMovement(
                     medicine_id=med.id,
@@ -562,74 +587,46 @@ def sync_uploads_to_operational(
                 ))
         for i in range(0, len(movements), 500):
             db.add_all(movements[i:i + 500])
-        db.commit()
+        db.flush()
         summary["stock_updated"] = stock_updated
 
-        # 5. Masukkan penjualan harian KZ secara idempoten (unik per kode transaksi + obat).
+        # 5. Koreksi per obat dan tanggal, termasuk jika hasil bersih menjadi nol.
+        # Tanggal di luar unggahan dan transaksi manual tidak boleh berubah.
         if daily_sums and tmp_path is not None:
-            with closing(sqlite3.connect(tmp_path, timeout=30)) as tcon:
-                rows_cursor = tcon.execute(
-                    "SELECT day, code, qty, val FROM agg"
-                ) if _table_exists(tcon, "agg") else None
-                if rows_cursor is None:
-                    tcon.execute(
-                        "CREATE TABLE agg(day TEXT, code TEXT, qty REAL, val REAL, "
-                        "PRIMARY KEY(day, code)) WITHOUT ROWID"
-                    )
-                    tcon.execute(
-                        "INSERT INTO agg SELECT day, code, SUM(qty), SUM(val) FROM sales GROUP BY day, code"
-                    )
-                    tcon.commit()
-                    rows_cursor = tcon.execute("SELECT day, code, qty, val FROM agg ORDER BY day")
-                batches_since_commit = 0
-                insert_sql = (
-                    "INSERT OR IGNORE INTO sales (transaction_code, sale_date, medicine_id, "
-                    "quantity, unit_price, total_price, is_demo, source, created_by, created_at) "
-                    "VALUES (?,?,?,?,?,?,?,?,?,?)"
+            conn = db.connection()
+            conn.exec_driver_sql("DROP TABLE IF EXISTS temp.kz_daily")
+            conn.exec_driver_sql("""
+                CREATE TEMP TABLE kz_daily(
+                    tx TEXT, day TEXT, mid INTEGER, qty REAL, price REAL, amount REAL,
+                    PRIMARY KEY(tx, mid)) WITHOUT ROWID
+            """)
+            with closing(sqlite3.connect(tmp_path)) as source:
+                cursor = source.execute(
+                    "SELECT day, code, SUM(qty), SUM(val) FROM sales GROUP BY day, code"
                 )
-                created_s = today_now.strftime("%Y-%m-%d %H:%M:%S.%f")
-
-                def flush_chunk(batch):
-                    nonlocal batches_since_commit
-                    payload = []
-                    for day_iso, code, qty, val in batch:
-                        mid = med_id_by_code.get(code)
-                        if not mid or not qty:
-                            continue
-                        unit_price = round(val / qty, 4) if qty else 0.0
-                        qty_val = int(round(qty)) if float(qty).is_integer() else round(float(qty), 3)
-                        payload.append((
-                            f"KZ-{day_iso.replace('-', '')}-{code}"[:50],
-                            day_iso,
-                            mid,
-                            qty_val,
-                            unit_price,
-                            round(val, 2),
-                            0,
-                            "kasir",
-                            user.id,
-                            created_s,
-                        ))
-                    if not payload:
-                        return
-                    res = db.connection().exec_driver_sql(insert_sql, payload)
-                    if res.rowcount and res.rowcount > 0:
-                        summary["sales_inserted"] += res.rowcount
-                    batches_since_commit += 1
-                    if batches_since_commit >= 10:
-                        db.commit()
-                        batches_since_commit = 0
-
-                try:
-                    while True:
-                        rows = rows_cursor.fetchmany(5000)
-                        if not rows:
-                            break
-                        flush_chunk(rows)
-                    db.commit()
-                finally:
-                    rows_cursor.close()
-                tcon.close()
+                while batch := cursor.fetchmany(5000):
+                    conn.exec_driver_sql("INSERT INTO kz_daily VALUES (?,?,?,?,?,?)", [
+                        (f"KZ-{day.replace('-', '')}-{code}", day, med_id_by_code[code],
+                         round(qty, 3), round(val / qty, 4) if qty else 0, round(val, 2))
+                        for day, code, qty, val in batch
+                    ])
+            updated = conn.exec_driver_sql("""
+                UPDATE sales AS s SET quantity=k.qty, unit_price=k.price, total_price=k.amount
+                FROM kz_daily AS k
+                WHERE s.transaction_code=k.tx AND s.medicine_id=k.mid AND s.source='kasir'
+                AND (s.quantity<>k.qty OR s.unit_price<>k.price OR s.total_price<>k.amount)
+            """)
+            summary["sales_updated"] = updated.rowcount
+            added = conn.exec_driver_sql("""
+                INSERT INTO sales(transaction_code,sale_date,medicine_id,quantity,unit_price,
+                                  total_price,is_demo,source,created_by,created_at)
+                SELECT tx,day,mid,qty,price,amount,0,'kasir',?,? FROM kz_daily
+                WHERE qty<>0 OR amount<>0
+                ON CONFLICT(transaction_code,medicine_id) DO NOTHING
+            """, (user.id, today_now.strftime("%Y-%m-%d %H:%M:%S.%f")))
+            summary["sales_inserted"] = added.rowcount
+            conn.exec_driver_sql("DROP TABLE temp.kz_daily")
+            db.expire_all()
 
         summary["sales_total"] = db.scalar(select(func.count()).select_from(Sale)) or 0
         summary["medicines_total"] = db.scalar(
@@ -656,7 +653,8 @@ def sync_uploads_to_operational(
                 if med.stock_thresholds_auto and average > 0:
                     med.min_stock = max(1, math.ceil(average * 1.2))
                     med.safety_stock = max(1, math.ceil(average * 0.8))
-            db.commit()
+            db.flush()
+        db.commit()
 
         # 7. Cuaca historis.
         if include_weather:
@@ -670,22 +668,33 @@ def sync_uploads_to_operational(
 
         # 8. Draf rekomendasi pengadaan awal agar menu Pengadaan & Laporan langsung terisi.
         if include_recommendation and summary["sales_total"] > 0:
-            recommendation = _create_weekly_recommendation(db, user, period_weeks=4)
+            recommendation = None
+            if not (summary["sales_inserted"] or summary["sales_updated"] or stock_updated):
+                recommendation = db.scalar(
+                    select(ProcurementRecommendation).where(
+                        ProcurementRecommendation.status == "draft",
+                        ProcurementRecommendation.assumptions_json.contains("Rerata penjualan 12 pekan (sinkronisasi unggahan)"),
+                    ).order_by(ProcurementRecommendation.id.desc()).limit(1)
+                )
+            if recommendation is None:
+                recommendation = _create_weekly_recommendation(db, user, period_weeks=4)
             if recommendation is not None:
                 summary["recommendation_code"] = recommendation.code
                 summary["recommendation_items"] = len(recommendation.items)
         db.commit()
 
+        summary["synced_at"] = datetime.now().astimezone().isoformat(timespec="seconds")
+        set_json(db, "last_upload_sync", {"at": summary["synced_at"]})
         log_activity(
             db, user, "import",
-            f"Sinkronisasi unggahan ke data operasional: {summary['sales_inserted']} baris penjualan baru, "
+            f"Sinkronisasi unggahan ke data operasional: {summary['sales_inserted']} baris penjualan baru, {summary['sales_updated']} koreksi, "
             f"{summary['medicines_total']} obat, {summary['stock_updated']} stok, {summary['weather_rows']} cuaca.",
             "import", None,
         )
         notify(
             db, "import", "Sinkronisasi data selesai",
-            "Data unggahan kini tersedia di Penjualan, Stok, Cuaca, Pengadaan, dan Laporan.",
-            "success",
+            " ".join(messages) or "Data operasional telah diperbarui.",
+            "warning" if messages else "success",
         )
         db.commit()
         summary["duration_seconds"] = round(time.time() - started, 1)
@@ -699,9 +708,3 @@ def sync_uploads_to_operational(
                 tmp_path.unlink(missing_ok=True)
             except OSError:
                 pass
-
-
-def _table_exists(con: sqlite3.Connection, name: str) -> bool:
-    return con.execute(
-        "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (name,)
-    ).fetchone() is not None

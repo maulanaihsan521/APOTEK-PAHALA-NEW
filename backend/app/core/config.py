@@ -16,7 +16,7 @@ load_dotenv(ROOT_DIR / ".env")
 
 APP_NAME = "Apotek Pahala"
 APP_SUBTITLE = "Pharmacy Intelligence"
-APP_VERSION = "2.1.3"
+APP_VERSION = "2.1.4"
 APP_YEAR = "2026"
 DEVELOPER = "Tim Capstone Design - Sistem Informasi, Universitas Telkom"
 
@@ -72,8 +72,8 @@ CORS_ORIGINS = os.getenv(
 ).split(",")
 
 MAX_UPLOAD_MB = 15
-# Batas ukuran berkas restore database (MB); database aktif ~11 MB.
-MAX_RESTORE_MB = int(os.getenv("APOTEK_MAX_RESTORE_MB", "64"))
+# Batas pemulihan termasuk riwayat unggahan.
+MAX_RESTORE_MB = int(os.getenv("APOTEK_MAX_RESTORE_MB", "1024"))
 ALLOWED_EXTENSIONS = {".csv", ".xlsx", ".xls"}
 
 # Konfigurasi default model (dapat diubah dari menu Pengaturan)

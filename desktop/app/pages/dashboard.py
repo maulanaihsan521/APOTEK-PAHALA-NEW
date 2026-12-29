@@ -2,11 +2,13 @@
 from __future__ import annotations
 
 from typing import Any
+from datetime import datetime
 
 from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QComboBox,
+    QProgressBar,
     QDialog,
     QFrame,
     QGridLayout,
@@ -178,6 +180,16 @@ class DashboardPage(PageBase):
         quick.setSpacing(7)
         self.can_upload = user.get("role")=="admin"
         if self.can_upload:
+            self.sync_time = QLabel()
+            self.sync_time.setObjectName("MutedSmall")
+            self.sync_time.hide()
+            self.body.addWidget(self.sync_time)
+            self.sync_progress = QProgressBar()
+            self.sync_progress.setRange(0, 0)
+            self.sync_progress.setFixedHeight(5)
+            self.sync_progress.setAccessibleName("Sinkronisasi unggahan sedang berlangsung")
+            self.sync_progress.hide()
+            self.body.addWidget(self.sync_progress)
             self.sync_banner = InlineBanner("", "info")
             self.sync_banner.hide()
             self.body.addWidget(self.sync_banner)
@@ -208,7 +220,7 @@ class DashboardPage(PageBase):
             quick.addWidget(self.upload_button)
             self.sync_button = ThemedButton("Sinkronkan data", "outline", "database-backup", compact=True)
             self.sync_button.clicked.connect(lambda: self.sync_uploaded.emit("latest", 0))
-            self.sync_button.setToolTip("Salin unggahan terbaru ke menu Penjualan, Stok, Cuaca, Pengadaan, dan Laporan")
+            self.sync_button.setToolTip("Sinkronkan folder Data Penjualan Perhari terbaru tanpa mencampur arsip DBF")
             quick.addWidget(self.sync_button)
             self.dbf_button = ThemedButton("Detail DBF","outline","file-spreadsheet",compact=True)
             self.dbf_button.clicked.connect(lambda:self.open_dbf())
@@ -398,6 +410,15 @@ class DashboardPage(PageBase):
 
     def _entry_uploaded(self, kind, key):
         self._switch(f"{kind}:{key}")
+        if kind == "ai":
+            from app.core.daily import selected
+            if not selected(f"ai:{key}"):
+                self.sync_banner.set_message(
+                    "Analisis disimpan terpisah. Untuk memperbarui penjualan, pilih folder Data Penjualan Perhari.",
+                    "info",
+                )
+                self.sync_banner.show()
+                return
         self.sync_uploaded.emit(kind, int(key))
 
     def open_dbf(self, folder=None):
@@ -520,6 +541,7 @@ class DashboardPage(PageBase):
                     try:
                         acts = self.api.get("/activities",params={"page_size":6},timeout=15)
                         data["activities"] = acts.get("items",[])
+                        data["last_upload_sync"] = self.api.get("/imports/last-sync", timeout=10).get("at")
                     except Exception:
                         data.setdefault("activities",[])
                     return data,choices,chosen[1]
@@ -554,11 +576,25 @@ class DashboardPage(PageBase):
             return
         self.notice.show_message(message, "danger")
 
+    def show_sync_time(self, value):
+        if not self.can_upload:
+            return
+        if not value:
+            self.sync_time.hide()
+            return
+        stamp = datetime.fromisoformat(value).astimezone()
+        self.sync_time.setText(f"Sinkronisasi terakhir  ·  {stamp:%d/%m/%Y %H:%M:%S}")
+        self.sync_time.show()
+
     def _apply(self, data: dict, serial: int) -> None:
         if serial != self._serial:
             return
         self.freshness.hide()
         self._data = data
+        if not data.get("upload") or data.get("last_upload_sync"):
+            self.show_sync_time(data.get("last_upload_sync"))
+            if self.can_upload and not data.get("last_upload_sync") and self.sync_progress.isHidden():
+                self.sync_banner.hide()
         upload = data.get("upload")
         sales_visible = not upload or bool(data.get("trend"))
         for section in (self.chart_card,self.prediction_card,self.top_card):

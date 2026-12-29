@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+import uuid
 from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import unquote
@@ -9,6 +10,28 @@ from urllib.parse import unquote
 import requests
 
 from app.core.config import DEFAULT_API_BASE, PREFS
+
+
+class _BackupUpload:
+    """Multipart berukuran pasti agar requests tidak menyalin ZIP besar ke RAM."""
+    def __init__(self, stream, suffix):
+        self.stream = stream
+        self.boundary = uuid.uuid4().hex
+        self.header = (
+            f'--{self.boundary}\r\nContent-Disposition: form-data; name="file"; '
+            f'filename="backup{suffix}"\r\nContent-Type: application/octet-stream\r\n\r\n'
+        ).encode()
+        self.footer = f"\r\n--{self.boundary}--\r\n".encode()
+        self.size = len(self.header) + Path(stream.name).stat().st_size + len(self.footer)
+
+    def __len__(self):
+        return self.size
+
+    def __iter__(self):
+        yield self.header
+        while chunk := self.stream.read(1024 * 1024):
+            yield chunk
+        yield self.footer
 
 
 class ApiError(RuntimeError):
@@ -116,7 +139,6 @@ class ApiClient:
     _OPERATIONAL_WRITE_PREFIXES = (
         "/sales",
         "/imports/commit",
-        "/imports/sync-operational",
         "/inventory",
         "/medicines",
         "/predictions/run",
@@ -274,6 +296,11 @@ class ApiClient:
         source = Path(file_path)
         try:
             with source.open("rb") as handle:
+                if path.split("?")[0] == "/settings/database/restore" and not fields:
+                    body = _BackupUpload(handle, source.suffix.lower())
+                    return self._request("POST", path, data=body, timeout=timeout, headers={
+                        "Content-Type": f"multipart/form-data; boundary={body.boundary}"
+                    })
                 files = {"file": (source.name, handle, "application/octet-stream")}
                 return self._request("POST", path, data=fields or {}, files=files, timeout=timeout)
         except OSError as exc:
